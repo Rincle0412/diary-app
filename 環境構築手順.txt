@@ -1,0 +1,130 @@
+========================================
+  日記録 - 環境構築手順
+========================================
+
+【必要なソフトウェア】
+  - Node.js（v18以上推奨）
+  - MySQL（v8以上推奨）
+
+========================================
+  1. Node.js のインストール
+========================================
+
+以下のURLからインストーラーをダウンロードしてインストールしてください。
+  https://nodejs.org/ja
+
+インストール後、コマンドプロンプトで以下を実行してバージョンを確認します。
+
+  node -v
+  npm -v
+
+========================================
+  2. MySQL のインストール
+========================================
+
+以下のURLからMySQL Installerをダウンロードしてインストールしてください。
+  https://dev.mysql.com/downloads/installer/
+
+インストール時に設定するrootパスワードは後で使用するので控えておいてください。
+
+========================================
+  3. データベースの作成
+========================================
+
+MySQL にログインします（コマンドプロンプトで実行）。
+
+  mysql -u root -p
+
+パスワードを入力してログイン後、以下のSQLを順番に実行してください。
+
+--- データベース作成 ---
+CREATE DATABASE librom_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE librom_db;
+
+--- usersテーブル作成 ---
+CREATE TABLE users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  email VARCHAR(255) NOT NULL DEFAULT '' UNIQUE,
+  username VARCHAR(100) NOT NULL,
+  password VARCHAR(255) NOT NULL,
+  book_title VARCHAR(255),
+  bio TEXT,
+  avatar LONGTEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+--- diary_entriesテーブル作成 ---
+CREATE TABLE diary_entries (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL DEFAULT 1,
+  entry_date DATE,
+  title VARCHAR(255) NOT NULL,
+  content TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+========================================
+  4. バックエンドの設定と起動
+========================================
+
+(1) diary-backend フォルダに移動します。
+
+(2) 同フォルダ内に「.env」という名前のファイルを作成し、
+    以下の内容を記述してください（パスワードは自分のMySQLのものに変更）。
+
+  PORT=5000
+  DB_HOST=localhost
+  DB_USER=root
+  DB_PASSWORD=（MySQLのrootパスワード）
+  DB_NAME=librom_db
+
+(3) 依存パッケージをインストールします。
+
+  npm install
+
+(4) サーバーを起動します。
+
+  npm start
+
+「サーバーがポート 5000 で起動しました。」と表示されれば成功です。
+
+========================================
+  5. フロントエンドの設定と起動
+========================================
+
+(1) diary-frontend フォルダに移動します。
+
+(2) 依存パッケージをインストールします。
+
+  npm install
+
+(3) 開発サーバーを起動します。
+
+  npm run dev
+
+(4) ブラウザで以下のURLを開きます。
+
+  http://localhost:5173
+
+========================================
+  6. 起動時の手順まとめ
+========================================
+
+アプリを使う際は毎回以下の手順で起動してください。
+
+  ① diary-backend フォルダで「npm start」を実行
+  ② diary-frontend フォルダで「npm run dev」を実行
+  ③ ブラウザで「http://localhost:5173」を開く
+
+========================================
+  7. 初回利用
+========================================
+
+アプリを開いたら「新規登録」からアカウントを作成してください。
+
+  - メールアドレス（ログインに使用）
+  - ユーザー名（日記内に表示される名前）
+  - パスワード
+  - 日記のタイトル
+
+以上で環境構築は完了です。
