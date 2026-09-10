@@ -4,7 +4,7 @@
 
 【必要なソフトウェア】
   - Node.js（v18以上推奨）
-  - MySQL（v8以上推奨）
+  - Googleアカウント（Firebaseの利用に必要）
 
 ========================================
   1. Node.js のインストール
@@ -19,112 +19,108 @@
   npm -v
 
 ========================================
-  2. MySQL のインストール
+  2. Firebase プロジェクトの作成
 ========================================
 
-以下のURLからMySQL Installerをダウンロードしてインストールしてください。
-  https://dev.mysql.com/downloads/installer/
+(1) https://console.firebase.google.com/ を開き、Googleアカウントでログインします。
 
-インストール時に設定するrootパスワードは後で使用するので控えておいてください。
+(2) 「プロジェクトを追加」からプロジェクトを新規作成します
+    （プロジェクト名は任意。Google Analyticsは無効のままでよい）。
 
-========================================
-  3. データベースの作成
-========================================
+(3) 左メニューの「構築」→「Authentication」を開き、「始める」を押します。
+    「Sign-in method」タブで「メール/パスワード」を有効にします。
 
-MySQL にログインします（コマンドプロンプトで実行）。
+(4) 左メニューの「構築」→「Firestore Database」を開き、「データベースの作成」を押します。
+    ロケーションは任意（例: asia-northeast1）、モードは「本番環境モード」で作成します。
 
-  mysql -u root -p
+(5) プロジェクト概要（左上の歯車アイコン）→「プロジェクトの設定」を開き、
+    「マイアプリ」で「</>（ウェブ）」アイコンからウェブアプリを登録します
+    （Firebase Hostingの設定は不要）。
 
-パスワードを入力してログイン後、以下のSQLを順番に実行してください。
-
---- データベース作成 ---
-CREATE DATABASE librom_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE librom_db;
-
---- usersテーブル作成 ---
-CREATE TABLE users (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  email VARCHAR(255) NOT NULL DEFAULT '' UNIQUE,
-  username VARCHAR(100) NOT NULL,
-  password VARCHAR(255) NOT NULL,
-  book_title VARCHAR(255),
-  bio TEXT,
-  avatar LONGTEXT,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
---- diary_entriesテーブル作成 ---
-CREATE TABLE diary_entries (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  user_id INT NOT NULL DEFAULT 1,
-  entry_date DATE,
-  title VARCHAR(255) NOT NULL,
-  content TEXT NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+(6) 登録後に表示される「firebaseConfig」の値（apiKey, authDomain, projectId,
+    messagingSenderId, appId）を控えておきます。
 
 ========================================
-  4. バックエンドの設定と起動
+  3. セキュリティルールの適用
 ========================================
 
-(1) diary-backend フォルダに移動します。
+Firebase Consoleで以下のルールを設定します（このリポジトリのルート直下にある
+firestore.rules の内容をそのまま貼り付けてください）。
+
+(1) 「Firestore Database」→「ルール」タブを開き、firestore.rules の内容を
+    貼り付けて「公開」します。
+
+========================================
+  4. フロントエンドの設定と起動
+========================================
+
+(1) diary-frontend フォルダに移動します。
 
 (2) 同フォルダ内に「.env」という名前のファイルを作成し、
-    以下の内容を記述してください（パスワードは自分のMySQLのものに変更）。
+    手順2(6)で控えたfirebaseConfigの値を使って以下のように記述してください
+    （書式は .env.example を参照）。
 
-  PORT=5000
-  DB_HOST=localhost
-  DB_USER=root
-  DB_PASSWORD=（MySQLのrootパスワード）
-  DB_NAME=librom_db
+  VITE_FIREBASE_API_KEY=xxxxxxxx
+  VITE_FIREBASE_AUTH_DOMAIN=xxxxxxxx.firebaseapp.com
+  VITE_FIREBASE_PROJECT_ID=xxxxxxxx
+  VITE_FIREBASE_MESSAGING_SENDER_ID=xxxxxxxx
+  VITE_FIREBASE_APP_ID=xxxxxxxx
 
 (3) 依存パッケージをインストールします。
 
   npm install
 
-(4) サーバーを起動します。
-
-  npm start
-
-「サーバーがポート 5000 で起動しました。」と表示されれば成功です。
-
-========================================
-  5. フロントエンドの設定と起動
-========================================
-
-(1) diary-frontend フォルダに移動します。
-
-(2) 依存パッケージをインストールします。
-
-  npm install
-
-(3) 開発サーバーを起動します。
+(4) 開発サーバーを起動します。
 
   npm run dev
 
-(4) ブラウザで以下のURLを開きます。
+(5) ブラウザで以下のURLを開きます。
 
   http://localhost:5173
 
 ========================================
-  6. 起動時の手順まとめ
+  5. 起動時の手順まとめ
 ========================================
 
 アプリを使う際は毎回以下の手順で起動してください。
 
-  ① diary-backend フォルダで「npm start」を実行
-  ② diary-frontend フォルダで「npm run dev」を実行
-  ③ ブラウザで「http://localhost:5173」を開く
+  ① diary-frontend フォルダで「npm run dev」を実行
+  ② ブラウザで「http://localhost:5173」を開く
+
+※ diary-backend（旧MySQL版バックエンド）は現在使用していません。
 
 ========================================
-  7. 初回利用
+  6. 初回利用
 ========================================
 
 アプリを開いたら「新規登録」からアカウントを作成してください。
 
-  - メールアドレス（ログインに使用）
+  - メールアドレス（ログインに使用。Firebase Authenticationで管理）
   - ユーザー名（日記内に表示される名前）
-  - パスワード
+  - パスワード（6文字以上）
   - 日記のタイトル
+
+新規登録すると、自分専用の日記帳（Firestore上のdiaryドキュメント）が
+自動的に作成されます。
+
+========================================
+  7. 他の人と日記帳を共有する（共同執筆）
+========================================
+
+(1) 表紙を開き、「設定」ページを開きます。
+
+(2) 「共有コード」欄に表示されている文字列をコピーし、
+    共同執筆したい相手に伝えます（この文字列はFirestore上のdiaryドキュメントIDです）。
+
+(3) 招待された相手は、自分のアカウントでログインした状態で「設定」ページを開き、
+    「参加する」欄に共有コードを貼り付けて「参加」を押します。
+
+(4) 参加すると、その人が見ている日記帳が共有された日記帳に切り替わります。
+    以降、どちらかが記録を保存・削除すると、Firestoreのリアルタイム同期により
+    もう一方の画面にも自動的に反映されます（ページの再読み込みは不要です）。
+
+  注意: 現在は「1人が同時に参加できる日記帳は1つ」という単純な設計です。
+  参加すると自分の日記帳からは離れる点にご注意ください
+  （自分の日記帳のIDを控えておけば、後で同じ手順で戻ることができます）。
 
 以上で環境構築は完了です。

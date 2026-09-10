@@ -1,5 +1,50 @@
 import React, { useEffect, useState, useRef } from 'react';
 import HTMLFlipBook from 'react-pageflip';
+import { auth, db } from './firebase';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  addDoc,
+  arrayUnion,
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  where,
+  type Timestamp,
+} from 'firebase/firestore';
+type DiaryEntry = {
+  id: string;
+  entry_date: string;
+  title: string;
+  content: string;
+  authorId: string;
+  authorName: string;
+};
+
+type DiaryData = {
+  id: string;
+  title: string;
+  ownerId: string;
+  memberIds: string[];
+};
+
+type AppUser = {
+  uid: string;
+  email: string;
+  username: string;
+};
 
 const formatDate = (date: Date) => {
   if (isNaN(date.getTime())) return '';
@@ -121,7 +166,66 @@ const Page = React.forwardRef<HTMLDivElement, {
 });
 
 
-const CoverContent = ({ currentUser, onAuthSuccess, onLogout, onOpenBook }: { currentUser: any, onAuthSuccess: (userData: any) => void, onLogout: () => void, onOpenBook: (e: React.MouseEvent) => void }) => {
+const authErrorMessage = (err: any) => {
+  const code = err?.code || '';
+  if (code === 'auth/email-already-in-use') return 'このメールアドレスはすでに登録されています。';
+  if (code === 'auth/invalid-email') return 'メールアドレスの形式が正しくありません。';
+  if (code === 'auth/weak-password') return 'パスワードは6文字以上にしてください。';
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') return 'メールアドレスまたはパスワードが違います。';
+  return '通信に失敗しました。しばらくしてから再度お試しください。';
+};
+
+const BookshelfContent = ({ diaries, currentUid, onSelect, onCreate, onJoin, onLogout }: { diaries: DiaryData[], currentUid: string, onSelect: (id: string) => void, onCreate: () => void, onJoin: (code: string) => void, onLogout: () => void }) => {
+  const [joinCode, setJoinCode] = useState('');
+
+  const handleJoinClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!joinCode.trim()) return;
+    onJoin(joinCode);
+    setJoinCode('');
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', height: '100%', overflow: 'hidden' }}>
+      <h1 style={{ color: '#d4af37', fontSize: '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', marginBottom: '15px', flexShrink: 0 }}>本棚</h1>
+      <div className="custom-scroll" style={{ ...antiqueScrollbarStyle, width: '90%', flexGrow: 1, display: 'flex', flexDirection: 'column', gap: '10px', minHeight: 0 }}>
+        {diaries.length === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '20px' }}>まだ本がありません</div>}
+        {diaries.map(d => (
+          <div
+            key={d.id}
+            onClick={(e) => { e.stopPropagation(); onSelect(d.id); }}
+            style={{ cursor: 'pointer', border: '1px solid rgba(166,123,91,0.4)', padding: '10px 14px', color: '#d4af37', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: 'serif', flexShrink: 0, transition: 'all 0.2s' }}
+            onMouseOver={e => { e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.15)'; }}
+            onMouseOut={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.title}</span>
+            <span style={{ fontSize: '0.75rem', opacity: 0.7, flexShrink: 0, marginLeft: '10px' }}>{d.ownerId === currentUid ? '所有者' : '共有'}</span>
+          </div>
+        ))}
+      </div>
+      <button onClick={(e) => { e.stopPropagation(); onCreate(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: '15px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 新しい本をつくる</button>
+      <div style={{ display: 'flex', gap: '8px', width: '90%', marginTop: '10px', flexShrink: 0 }}>
+        <input value={joinCode} onChange={e => setJoinCode(e.target.value)} onClick={e => e.stopPropagation()} placeholder="共有コードで参加" style={{ flexGrow: 1, background: 'rgba(255,255,255,0.05)', border: '1px dashed rgba(166,123,91,0.5)', color: '#d4af37', fontSize: '0.85rem', fontFamily: 'serif', outline: 'none', padding: '6px 10px', boxSizing: 'border-box' }} />
+        <button onClick={handleJoinClick} style={{ ...authBtnSmallStyle, whiteSpace: 'nowrap' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>参加</button>
+      </div>
+      <button onClick={(e) => { e.stopPropagation(); onLogout(); }} style={{ marginTop: '15px', background: 'transparent', border: 'none', color: '#8b4513', fontSize: '0.85rem', cursor: 'pointer', opacity: 0.7, transition: 'all 0.3s ease', flexShrink: 0 }} onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = '#800000'; }} onMouseOut={e => { e.currentTarget.style.opacity = '0.7'; e.currentTarget.style.color = '#8b4513'; }}>◆ ログアウト</button>
+    </div>
+  );
+};
+
+const CoverContent = ({ currentUser, myDiaries, activeDiaryId, diaryTitle, onAuthSuccess, onLogout, onOpenBook, onSelectDiary, onCreateBook, onJoinDiary, onBackToShelf }: {
+  currentUser: AppUser | null,
+  myDiaries: DiaryData[],
+  activeDiaryId: string | null,
+  diaryTitle: string,
+  onAuthSuccess: (userData: AppUser, initialDiaryId?: string) => void,
+  onLogout: () => void,
+  onOpenBook: (e: React.MouseEvent) => void,
+  onSelectDiary: (id: string) => void,
+  onCreateBook: () => void,
+  onJoinDiary: (code: string) => void,
+  onBackToShelf: () => void,
+}) => {
   const [coverMode, setCoverMode] = useState<'menu' | 'login' | 'signup' | 'signup_title'>('menu');
   const [authData, setAuthData] = useState({ email: '', username: '', password: '', confirm: '', bookTitle: '私の日記' });
   const [isFading, setIsFading] = useState(false);
@@ -142,10 +246,13 @@ const CoverContent = ({ currentUser, onAuthSuccess, onLogout, onOpenBook }: { cu
     e.stopPropagation();
     if (!authData.email || !authData.password) return alert('メールアドレスとパスワードを入力してください。');
     try {
-      const res = await fetch('http://localhost:5000/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: authData.email, password: authData.password }) });
-      const data = await res.json();
-      if (res.ok) { setIsFading(true); setTimeout(() => { onAuthSuccess(data); setIsFading(false); }, 400); } else alert(data.error);
-    } catch (err) { console.error(err); }
+      const cred = await signInWithEmailAndPassword(auth, authData.email, authData.password);
+      const userSnap = await getDoc(doc(db, 'users', cred.user.uid));
+      if (!userSnap.exists()) { alert('ユーザー情報が見つかりません。'); return; }
+      const data = userSnap.data();
+      const userData: AppUser = { uid: cred.user.uid, email: data.email, username: data.username };
+      setIsFading(true); setTimeout(() => { onAuthSuccess(userData); setIsFading(false); }, 400);
+    } catch (err) { console.error(err); alert(authErrorMessage(err)); }
   };
 
   const handleSignupNext = (e: React.MouseEvent) => {
@@ -159,14 +266,21 @@ const CoverContent = ({ currentUser, onAuthSuccess, onLogout, onOpenBook }: { cu
     e.stopPropagation();
     if (!authData.bookTitle) return alert('日記のタイトルを入力してください。');
     try {
-      const res = await fetch('http://localhost:5000/api/signup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: authData.email, username: authData.username, password: authData.password, bookTitle: authData.bookTitle }) });
-      const data = await res.json();
-      if (res.ok) { setIsFading(true); setTimeout(() => { onAuthSuccess(data); setIsFading(false); }, 400); } else alert(data.error);
-    } catch (err) { console.error(err); }
+      const cred = await createUserWithEmailAndPassword(auth, authData.email, authData.password);
+      const diaryDoc = await addDoc(collection(db, 'diaries'), {
+        title: authData.bookTitle, ownerId: cred.user.uid, memberIds: [cred.user.uid], createdAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, 'users', cred.user.uid), {
+        email: authData.email, username: authData.username, bio: '',
+        createdAt: serverTimestamp(),
+      });
+      const userData: AppUser = { uid: cred.user.uid, email: authData.email, username: authData.username };
+      setIsFading(true); setTimeout(() => { onAuthSuccess(userData, diaryDoc.id); setIsFading(false); }, 400);
+    } catch (err) { console.error(err); alert(authErrorMessage(err)); }
   };
 
   return (
-    <div onClick={currentUser ? onOpenBook : undefined} style={{ transition: 'opacity 0.4s ease, filter 0.4s ease', opacity: isFading ? 0 : 1, filter: isFading ? 'blur(10px)' : 'blur(0px)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', width: '100%', cursor: currentUser ? 'pointer' : 'default' }}>
+    <div onClick={(currentUser && activeDiaryId) ? onOpenBook : undefined} style={{ transition: 'opacity 0.4s ease, filter 0.4s ease', opacity: isFading ? 0 : 1, filter: isFading ? 'blur(10px)' : 'blur(0px)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', width: '100%', cursor: (currentUser && activeDiaryId) ? 'pointer' : 'default' }}>
       {!currentUser ? (
         coverMode === 'menu' ? (
           <>
@@ -206,12 +320,14 @@ const CoverContent = ({ currentUser, onAuthSuccess, onLogout, onOpenBook }: { cu
             </div>
           </>
         )
+      ) : !activeDiaryId ? (
+        <BookshelfContent diaries={myDiaries} currentUid={currentUser.uid} onSelect={onSelectDiary} onCreate={onCreateBook} onJoin={onJoinDiary} onLogout={handleLogout} />
       ) : (
         <>
-          <h1 style={{ color: '#d4af37', fontSize: '2.5rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', textAlign: 'center', lineHeight: '1.4' }}>{currentUser.bookTitle}</h1>
-          <div style={{ position: 'absolute', bottom: '40px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '25px' }}>
+          <h1 style={{ color: '#d4af37', fontSize: '2.5rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', textAlign: 'center', lineHeight: '1.4' }}>{diaryTitle}</h1>
+          <div style={{ position: 'absolute', bottom: '40px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '15px' }}>
             <div style={{ color: '#a67b5b', fontSize: '0.9rem', fontFamily: 'serif', animation: 'pulse 3s infinite', pointerEvents: 'none' }}>矢印または表紙をクリックして開きましょう。</div>
-            <button onClick={(e) => { e.stopPropagation(); e.preventDefault(); handleLogout(); }} onPointerDown={e => { e.stopPropagation(); e.preventDefault(); }} onPointerUp={e => { e.stopPropagation(); e.preventDefault(); }} style={{ background: 'transparent', border: 'none', color: '#8b4513', fontSize: '0.9rem', cursor: 'pointer', opacity: 0.7, transition: 'all 0.3s ease', position: 'relative', zIndex: 100 }} onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = '#800000'; e.currentTarget.style.textShadow = '0 0 10px rgba(179, 0, 0, 0.8)'; }} onMouseOut={e => { e.currentTarget.style.opacity = '0.7'; e.currentTarget.style.color = '#8b4513'; e.currentTarget.style.textShadow = 'none'; }}>◆ ログアウト</button>
+            <button onClick={(e) => { e.stopPropagation(); e.preventDefault(); onBackToShelf(); }} onPointerDown={e => { e.stopPropagation(); e.preventDefault(); }} onPointerUp={e => { e.stopPropagation(); e.preventDefault(); }} style={{ background: 'transparent', border: 'none', color: '#a67b5b', fontSize: '0.9rem', cursor: 'pointer', opacity: 0.7, transition: 'all 0.3s ease', position: 'relative', zIndex: 100 }} onMouseOver={e => { e.currentTarget.style.opacity = '1'; }} onMouseOut={e => { e.currentTarget.style.opacity = '0.7'; }}>◆ 本棚に戻る</button>
           </div>
         </>
       )}
@@ -220,7 +336,7 @@ const CoverContent = ({ currentUser, onAuthSuccess, onLogout, onOpenBook }: { cu
 };
 
 
-const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: any, userId: number | undefined, onUpdate: (newData: any) => void }) => {
+const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: any, userId: string | undefined, onUpdate: (newData: any) => void }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [tempData, setTempData] = useState({ name: initialProfile.name, bio: initialProfile.bio || '' });
 
@@ -229,9 +345,10 @@ const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: 
     if (!userId) return;
     if (!tempData.name.trim()) { alert("ユーザー名は必須です。"); return; }
     try {
-      const res = await fetch('http://localhost:5000/api/user', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: tempData.name, bio: tempData.bio, user_id: userId }) });
-      if (res.ok) { onUpdate({ ...initialProfile, name: tempData.name, bio: tempData.bio }); setIsEditing(false); }
-    } catch (err) { console.error(err); }
+      await updateDoc(doc(db, 'users', userId), { username: tempData.name, bio: tempData.bio });
+      onUpdate({ ...initialProfile, name: tempData.name, bio: tempData.bio });
+      setIsEditing(false);
+    } catch (err) { console.error(err); alert('保存に失敗しました。'); }
   };
 
   const inputStyle: React.CSSProperties = { width: '100%', background: 'transparent', border: 'none', color: '#3a1c15', fontSize: '1.2rem', fontFamily: 'serif', outline: 'none', padding: 0, margin: 0, boxSizing: 'border-box', cursor: isEditing ? 'text' : 'default', userSelect: isEditing ? 'auto' : 'none' };
@@ -268,56 +385,169 @@ const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: 
 };
 
 
+const SettingsContent = ({ diaryData, onReturnToShelf }: { diaryData: DiaryData | null, onReturnToShelf: (e: React.MouseEvent) => void }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!diaryData) return;
+    try {
+      await navigator.clipboard.writeText(diaryData.id);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* クリップボードが使えない環境では何もしない */ }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '30px', marginTop: '10px' }}>
+      <div>
+        <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px' }}>共有コード（この日記帳に招待する）</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <code style={{ flexGrow: 1, fontSize: '0.9rem', color: '#3a1c15', background: 'rgba(166,123,91,0.1)', padding: '6px 10px', wordBreak: 'break-all' }}>{diaryData?.id}</code>
+          <button onClick={handleCopy} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.8rem', padding: '5px 10px', cursor: 'pointer', whiteSpace: 'nowrap' }}>{copied ? 'コピー済' : 'コピー'}</button>
+        </div>
+        <div style={{ fontSize: '0.8rem', color: '#a67b5b', marginTop: '8px' }}>共同執筆者は本棚の「参加する」欄にこのコードを貼り付けると、この日記帳に参加できます。（現在 {diaryData?.memberIds.length ?? 0} 人が参加中）</div>
+      </div>
+      <div>
+        <button onClick={onReturnToShelf} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.85rem', padding: '6px 14px', cursor: 'pointer' }}>◆ 本棚に戻る</button>
+      </div>
+    </div>
+  );
+};
+
+const EntryPageContent = ({ entry, diaryId }: { entry: DiaryEntry, diaryId: string }) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [temp, setTemp] = useState({ title: entry.title, content: entry.content });
+
+  useEffect(() => {
+    if (!isEditing) setTemp({ title: entry.title, content: entry.content });
+  }, [entry.title, entry.content, isEditing]);
+
+  const handleSave = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!temp.title.trim() || !temp.content.trim()) { alert("題名と本文を刻まねばならない。"); return; }
+    try {
+      await updateDoc(doc(db, 'diaries', diaryId, 'entries', entry.id), { title: temp.title, content: temp.content, updatedAt: serverTimestamp() });
+      setIsEditing(false);
+    } catch (err) { console.error(err); alert('保存に失敗しました。'); }
+  };
+
+  if (isEditing) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <input value={temp.title} onChange={e => setTemp({ ...temp, title: e.target.value })} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', borderBottom: '1px dashed #a67b5b', color: '#3a1c15', fontSize: '1.5rem', fontFamily: 'serif', outline: 'none', width: '100%', paddingBottom: '8px', marginBottom: '8px', flexShrink: 0 }} />
+        <div style={{ fontSize: '0.85rem', color: '#a67b5b', marginBottom: '8px', flexShrink: 0 }}>{formatDate(parseEntryDate(entry.entry_date))}{entry.authorName ? `　by ${entry.authorName}` : ''}</div>
+        <textarea value={temp.content} onChange={e => setTemp({ ...temp, content: e.target.value })} onPointerDown={e => e.stopPropagation()} className="custom-scroll" style={{ ...antiqueScrollbarStyle, background: 'rgba(255,255,255,0.2)', border: '1px dashed rgba(166,123,91,0.5)', color: '#2c1e16', fontSize: '1.05rem', fontFamily: 'serif', lineHeight: '2', outline: 'none', width: '100%', flexGrow: 1, resize: 'none', padding: '8px', boxSizing: 'border-box' }} />
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px', flexShrink: 0 }}>
+          <button onClick={(e) => { e.stopPropagation(); setIsEditing(false); }} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', color: '#a67b5b', fontSize: '0.85rem', cursor: 'pointer' }}>破棄</button>
+          <button onClick={handleSave} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.85rem', padding: '4px 12px', cursor: 'pointer' }}>保存</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <h2 style={{ color: '#3a1c15', borderBottom: '2px solid #a67b5b', paddingBottom: '8px', marginTop: 0, fontSize: '1.5rem', fontFamily: 'serif', flexShrink: 0 }}>{entry.title}</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '16px 0 8px', flexShrink: 0 }}>
+        <span style={{ fontSize: '0.85rem', color: '#a67b5b' }}>{formatDate(parseEntryDate(entry.entry_date))}{entry.authorName ? `　by ${entry.authorName}` : ''}</span>
+        <button onClick={(e) => { e.stopPropagation(); setIsEditing(true); }} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', color: '#a67b5b', fontSize: '0.8rem', cursor: 'pointer', padding: 0 }}>◆ 書き換える</button>
+      </div>
+      <div className="custom-scroll" style={{ ...antiqueScrollbarStyle, flexGrow: 1, color: '#2c1e16', lineHeight: '2', fontSize: '1.05rem', whiteSpace: 'pre-wrap', fontFamily: 'serif' }}>{entry.content}</div>
+    </div>
+  );
+};
+
 function App() {
   const [currentPage, setCurrentPage] = useState(0);
   const [bookState, setBookState] = useState('read');
   const [isZoomed, setIsZoomed] = useState(false);
-  const [entries, setEntries] = useState<any[]>([]);
-  const [userProfile, setUserProfile] = useState<{ name: string, bio: string, createdAt: string, avatar: string | null }>({ name: "詠唱中...", bio: "...", createdAt: "...", avatar: null });
-  const [isLoading, setIsLoading] = useState(true);
+  const [entries, setEntries] = useState<DiaryEntry[]>([]);
+  const [myDiaries, setMyDiaries] = useState<DiaryData[]>([]);
+  const [activeDiaryId, setActiveDiaryId] = useState<string | null>(null);
+  const diaryData = myDiaries.find(d => d.id === activeDiaryId) ?? null;
+  const [userProfile, setUserProfile] = useState<{ name: string, bio: string, createdAt: string }>({ name: "詠唱中...", bio: "...", createdAt: "..." });
+  const [authResolved, setAuthResolved] = useState(false);
 
-  const [currentUser, setCurrentUser] = useState<any>(() => {
-    const saved = localStorage.getItem('currentUser');
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
 
   const [isJumping, setIsJumping] = useState(false);
   const [bookKey, setBookKey] = useState(0);
   const appContainerRef = useRef<HTMLDivElement>(null);
-  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLTextAreaElement>(null);
   const bookRef = useRef<any>(null);
   const isAnimating = useRef(false);
   const targetPageRef = useRef<number | null>(null);
-  const pendingUpdateRef = useRef<boolean>(false);
+  const entriesLenRef = useRef<number>(-1);
   const flipCountRef = useRef(0);
   const maxFlipsRef = useRef(0);
-
-  const fetchEntries = (userId: number, remount = false) => {
-    return fetch(`http://localhost:5000/api/entries?user_id=${userId}`).then(res => res.json()).then(data => { if (Array.isArray(data)) { setEntries(data); if (remount) setBookKey(k => k + 1); } });
-  };
-
-  const fetchUserProfile = (userId: number) => {
-    return fetch(`http://localhost:5000/api/user?user_id=${userId}`).then(res => res.json()).then(data => {
-      if (data && !data.error) setUserProfile({ name: data.username, bio: data.bio, createdAt: formatDate(new Date(data.created_at)), avatar: data.avatar || null });
-    });
-  };
 
   useEffect(() => {
     document.body.style.margin = '0';
     document.body.style.overflow = 'hidden';
-    setIsLoading(false);
     return () => { document.body.style.overflow = 'auto'; };
   }, []);
 
+  // Firebase Authのログイン状態を監視し、対応するユーザー情報を読み込む
   useEffect(() => {
-    if (currentUser) {
-      setIsLoading(true);
-      Promise.all([fetchEntries(currentUser.id), fetchUserProfile(currentUser.id)]).then(() => { setIsLoading(false); });
-    }
-  }, [currentUser]);
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
+      if (fbUser) {
+        const snap = await getDoc(doc(db, 'users', fbUser.uid));
+        if (snap.exists()) {
+          const data = snap.data();
+          setCurrentUser({ uid: fbUser.uid, email: data.email, username: data.username });
+        } else {
+          setCurrentUser(null);
+        }
+      } else {
+        setCurrentUser(null);
+        setActiveDiaryId(null);
+      }
+      setAuthResolved(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  // 自分が所有・参加している日記帳の一覧（本棚）をリアルタイムに購読する
+  useEffect(() => {
+    if (!currentUser) { setMyDiaries([]); return; }
+    const diariesQuery = query(collection(db, 'diaries'), where('memberIds', 'array-contains', currentUser.uid));
+    const unsubscribe = onSnapshot(diariesQuery, snap => {
+      setMyDiaries(snap.docs.map(d => {
+        const data = d.data();
+        return { id: d.id, title: data.title, ownerId: data.ownerId, memberIds: data.memberIds || [] };
+      }));
+    });
+    return unsubscribe;
+  }, [currentUser?.uid]);
+
+  // 自分のプロフィールをリアルタイムに購読する
+  useEffect(() => {
+    if (!currentUser) return;
+    const unsubscribe = onSnapshot(doc(db, 'users', currentUser.uid), snap => {
+      if (snap.exists()) {
+        const data = snap.data();
+        const createdAt: Timestamp | undefined = data.createdAt;
+        setUserProfile({ name: data.username, bio: data.bio || '', createdAt: createdAt ? formatDate(createdAt.toDate()) : '' });
+      }
+    });
+    return unsubscribe;
+  }, [currentUser?.uid]);
+
+  // 開いている日記帳の記録一覧をリアルタイムに購読する（他のメンバーの更新も即座に反映される）
+  useEffect(() => {
+    if (!activeDiaryId) { setEntries([]); return; }
+    entriesLenRef.current = -1;
+    const entriesQuery = query(collection(db, 'diaries', activeDiaryId, 'entries'), orderBy('entry_date', 'asc'));
+    const unsubscribe = onSnapshot(entriesQuery, snap => {
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() })) as DiaryEntry[];
+      setEntries(list);
+      if (list.length !== entriesLenRef.current) { entriesLenRef.current = list.length; setBookKey(k => k + 1); }
+    });
+    return unsubscribe;
+  }, [activeDiaryId]);
 
   const myPageLeftIndex = 3;
   const myPageRightIndex = 4;
@@ -407,7 +637,6 @@ function App() {
             isAnimating.current = false;
             setIsJumping(false);
             appContainerRef.current?.classList.remove('is-pre-flipping');
-            if (pendingUpdateRef.current) { pendingUpdateRef.current = false; fetchEntries(currentUser.id, true); }
           } else {
             flipCountRef.current += 1;
             const isForward = baseTarget > baseActual;
@@ -442,7 +671,7 @@ function App() {
       const current = bookRef.current.pageFlip().getCurrentPageIndex();
       const baseCurrent = getBaseIndex(current);
       const baseTarget = getBaseIndex(targetIndex);
-      if (baseCurrent === baseTarget) { if (pendingUpdateRef.current) { pendingUpdateRef.current = false; fetchEntries(currentUser.id); } return; }
+      if (baseCurrent === baseTarget) { return; }
       const diff = Math.abs(baseTarget - baseCurrent);
 
       changeFlipSpeed(300);
@@ -459,7 +688,7 @@ function App() {
 
   const handleOpenFromFront = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!currentUser) return; 
+    if (!currentUser || !activeDiaryId) return;
     if (isAnimating.current || appContainerRef.current?.classList.contains('is-pre-flipping')) return;
     
     changeFlipSpeed(1200);
@@ -536,58 +765,67 @@ function App() {
     }
   };
 
-  const handleAvatarClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    avatarInputRef.current?.click();
-  };
-
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) { alert('画像は2MB以下にしてください。'); e.target.value = ''; return; }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const base64 = reader.result as string;
-      try {
-        const res = await fetch('http://localhost:5000/api/user', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: userProfile.name, bio: userProfile.bio, user_id: currentUser.id, avatar: base64 })
-        });
-        if (res.ok) setUserProfile(prev => ({ ...prev, avatar: base64 }));
-      } catch (err) { console.error(err); }
-    };
-    reader.readAsDataURL(file);
-  };
 
   const handleSaveEntry = async () => {
     const titleVal = titleRef.current?.value || '';
     const contentVal = contentRef.current?.value || '';
     if (!titleVal.trim() || !contentVal.trim()) { alert("題名と本文を刻まねばならない。"); return; }
+    if (!currentUser || !activeDiaryId) return;
     try {
-      const response = await fetch('http://localhost:5000/api/entries', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entry_date: new Date().toISOString().split('T')[0], title: titleVal, content: contentVal, user_id: currentUser.id })
+      await addDoc(collection(db, 'diaries', activeDiaryId, 'entries'), {
+        entry_date: new Date().toISOString().split('T')[0],
+        title: titleVal,
+        content: contentVal,
+        authorId: currentUser.uid,
+        authorName: userProfile.name,
+        createdAt: serverTimestamp(),
       });
-      if (response.ok) {
-        if (titleRef.current) titleRef.current.value = '';
-        if (contentRef.current) contentRef.current.value = '';
-        pendingUpdateRef.current = true; jumpToPage(null, diaryTocStartIndex);
-      }
-    } catch (error) { console.error(error); }
+      if (titleRef.current) titleRef.current.value = '';
+      if (contentRef.current) contentRef.current.value = '';
+      jumpToPage(null, diaryTocStartIndex);
+    } catch (error) { console.error(error); alert('保存に失敗しました。'); }
   };
 
-  const handleDeleteEntry = async (e: React.MouseEvent, id: number) => {
+  const handleDeleteEntry = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
+    if (!activeDiaryId) return;
     if (!window.confirm("記録を消し去りますか？")) return;
     const contentWrapper = (e.currentTarget as HTMLElement).closest('.page-content-wrapper') as HTMLElement;
     if (contentWrapper) { contentWrapper.style.opacity = '0'; contentWrapper.style.filter = 'blur(10px)'; contentWrapper.style.transform = 'scale(0.95)'; }
     setTimeout(async () => {
       try {
-        const response = await fetch(`http://localhost:5000/api/entries/${id}?user_id=${currentUser.id}`, { method: 'DELETE' });
-        if (response.ok) { pendingUpdateRef.current = true; jumpToPage(null, diaryTocStartIndex); }
-      } catch (error) { console.error(error); }
+        await deleteDoc(doc(db, 'diaries', activeDiaryId, 'entries', id));
+        jumpToPage(null, diaryTocStartIndex);
+      } catch (error) { console.error(error); alert('削除に失敗しました。'); }
     }, 1500);
+  };
+
+  const handleJoinDiary = async (code: string) => {
+    if (!currentUser) return;
+    const targetDiaryId = code.trim();
+    if (!targetDiaryId) return;
+    try {
+      await updateDoc(doc(db, 'diaries', targetDiaryId), { memberIds: arrayUnion(currentUser.uid) });
+      setActiveDiaryId(targetDiaryId);
+      alert('日記帳に参加しました。');
+    } catch (err) { console.error(err); alert('参加に失敗しました。共有コードを確認してください。'); }
+  };
+
+  const handleCreateBook = async () => {
+    if (!currentUser) return;
+    const title = window.prompt('新しい日記のタイトルを入力してください', '新しい日記');
+    if (!title || !title.trim()) return;
+    try {
+      const newDoc = await addDoc(collection(db, 'diaries'), {
+        title: title.trim(), ownerId: currentUser.uid, memberIds: [currentUser.uid], createdAt: serverTimestamp(),
+      });
+      setActiveDiaryId(newDoc.id);
+    } catch (err) { console.error(err); alert('作成に失敗しました。'); }
+  };
+
+  const handleReturnToShelf = (e: React.MouseEvent) => {
+    handleCloseToFront(e);
+    setTimeout(() => { setActiveDiaryId(null); }, 1300);
   };
 
   const bookPages = [];
@@ -595,7 +833,19 @@ function App() {
 
   bookPages.push(
     <Page key="cover-front" pageIndex={0} currentPage={currentPage} isFlipping={isFlipping} isLeather={true} keepTextVisible={true}>
-      <CoverContent currentUser={currentUser} onAuthSuccess={(data) => { localStorage.setItem('currentUser', JSON.stringify(data)); setCurrentUser(data); }} onLogout={() => { localStorage.removeItem('currentUser'); setCurrentUser(null); setIsZoomed(false); }} onOpenBook={handleOpenFromFront} />
+      <CoverContent
+        currentUser={currentUser}
+        myDiaries={myDiaries}
+        activeDiaryId={activeDiaryId}
+        diaryTitle={diaryData?.title || ''}
+        onAuthSuccess={(data, initialDiaryId) => { setCurrentUser(data); if (initialDiaryId) setActiveDiaryId(initialDiaryId); }}
+        onLogout={() => { signOut(auth); setIsZoomed(false); setActiveDiaryId(null); }}
+        onOpenBook={handleOpenFromFront}
+        onSelectDiary={setActiveDiaryId}
+        onCreateBook={handleCreateBook}
+        onJoinDiary={handleJoinDiary}
+        onBackToShelf={() => setActiveDiaryId(null)}
+      />
     </Page>,
     <Page key="cover-inside" pageIndex={1} currentPage={currentPage} isFlipping={isFlipping} isLeather={true}></Page>,
     <Page key="toc" pageIndex={2} currentPage={currentPage} isFlipping={isFlipping} title="目次">
@@ -611,15 +861,11 @@ function App() {
   bookPages.push(
     <Page key="my-page-left" pageIndex={myPageLeftIndex} currentPage={currentPage} isFlipping={isFlipping} title="著者">
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '10px', height: '100%' }}>
-        <div onClick={handleAvatarClick} style={{ width: '100px', height: '100px', borderRadius: '50%', border: '3px double #a67b5b', display: 'flex', justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(166, 123, 91, 0.1)', marginBottom: '20px', boxShadow: '0 0 15px rgba(166,123,91,0.2)', flexShrink: 0, cursor: 'pointer', overflow: 'hidden' }}>
-          {userProfile.avatar
-            ? <img src={userProfile.avatar} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            : <span style={{ fontSize: '3rem', opacity: 0.8 }}>👤</span>
-          }
-          <input ref={avatarInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleAvatarChange} />
+        <div style={{ width: '100px', height: '100px', borderRadius: '50%', border: '3px double #a67b5b', display: 'flex', justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(166, 123, 91, 0.1)', marginBottom: '20px', boxShadow: '0 0 15px rgba(166,123,91,0.2)', flexShrink: 0, overflow: 'hidden' }}>
+          <span style={{ fontSize: '3rem', opacity: 0.8 }}>👤</span>
         </div>
         <div style={{ width: '100%', padding: '0 10px', display: 'flex', flexDirection: 'column', flexGrow: 1, overflow: 'hidden' }}>
-          <ProfileContent initialProfile={userProfile} userId={currentUser?.id} onUpdate={(newData) => setUserProfile(newData)} />
+          <ProfileContent initialProfile={userProfile} userId={currentUser?.uid} onUpdate={(newData) => setUserProfile(newData)} />
         </div>
       </div>
     </Page>
@@ -672,9 +918,8 @@ function App() {
 
   entries.forEach((entry, index) => {
     bookPages.push(
-      <Page key={`entry-${entry.id || index}`} pageIndex={diaryStartIndex + index} currentPage={currentPage} isFlipping={isFlipping} title={entry.title}>
-        <div style={{ fontSize: '0.85rem', color: '#a67b5b', marginBottom: '8px', flexShrink: 0 }}>{formatDate(parseEntryDate(entry.entry_date))}</div>
-        <div className="custom-scroll" style={{ ...antiqueScrollbarStyle, flexGrow: 1 }}>{entry.content}</div>
+      <Page key={`entry-${entry.id || index}`} pageIndex={diaryStartIndex + index} currentPage={currentPage} isFlipping={isFlipping}>
+        {activeDiaryId && <EntryPageContent entry={entry} diaryId={activeDiaryId} />}
         <div style={{ position: 'absolute', bottom: '0px', left: '0px', zIndex: 10 }}>
           <button onClick={(e) => handleDeleteEntry(e, entry.id)} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', color: '#8b4513', fontSize: '0.9rem', cursor: 'pointer', opacity: 0.5, transition: 'all 0.3s ease' }} onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = '#800000'; e.currentTarget.style.textShadow = '0 0 10px rgba(179, 0, 0, 0.8)'; }} onMouseOut={e => { e.currentTarget.style.opacity = '0.5'; e.currentTarget.style.color = '#8b4513'; e.currentTarget.style.textShadow = 'none'; }}>◆ 忘却</button>
         </div>
@@ -692,7 +937,11 @@ function App() {
     </Page>
   );
 
-  bookPages.push(<Page key="settings" pageIndex={settingsPageIndex} currentPage={currentPage} isFlipping={isFlipping} title="設定">設定予定地</Page>);
+  bookPages.push(
+    <Page key="settings" pageIndex={settingsPageIndex} currentPage={currentPage} isFlipping={isFlipping} title="設定">
+      <SettingsContent diaryData={diaryData} onReturnToShelf={handleReturnToShelf} />
+    </Page>
+  );
   if (needsBlankPage) { bookPages.push(<Page key="blank-page" pageIndex={blankPageIndex} currentPage={currentPage} isFlipping={isFlipping}><div style={{ opacity: 0.5, fontStyle: 'italic', textAlign: 'center', marginTop: '50%' }}>（白紙）</div></Page>); }
   bookPages.push(
     <Page key="back-inside" pageIndex={insideBackIndex} currentPage={currentPage} isFlipping={isFlipping} isLeather={true}>【 END 】</Page>,
@@ -700,7 +949,7 @@ function App() {
   );
 
   const startPageNum = getBaseIndex(Math.min(currentPage, bookPages.length - 1));
-  if (isLoading) return <div style={{ backgroundColor: '#000', height: '100vh', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#d4af37' }}>読み込み中...</div>;
+  if (!authResolved) return <div style={{ backgroundColor: '#000', height: '100vh', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#d4af37' }}>読み込み中...</div>;
 
   const staticLeatherStyle: React.CSSProperties = {
     position: 'absolute', top: 0, height: '100%', width: '400px', zIndex: 0,
@@ -751,7 +1000,7 @@ function App() {
         </div>
       )}
 
-      {currentPage < backCoverIndex && (currentPage !== 0 || currentUser) && (
+      {currentPage < backCoverIndex && (currentPage !== 0 || (currentUser && activeDiaryId)) && (
         <div style={{ position: 'absolute', right: '5%', top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: '15px', zIndex: 100 }}>
           <button 
             onClick={goNext} 
