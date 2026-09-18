@@ -7,27 +7,43 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function diaryDoc(diaryId) {
+      return get(/databases/$(database)/documents/diaries/$(diaryId)).data;
+    }
+
     function isMember(diaryId) {
-      return isSignedIn() &&
-        request.auth.uid in get(/databases/$(database)/documents/diaries/$(diaryId)).data.memberIds;
+      return isSignedIn() && request.auth.uid in diaryDoc(diaryId).memberIds;
     }
 
-    // ユーザープロフィール：本人のみ読み書き可能
+    function isPublicDiary(diaryId) {
+      return diaryDoc(diaryId).get('isPublic', false) == true;
+    }
+
+    function isParticipant(diaryId) {
+      return isSignedIn() && (isMember(diaryId) || isPublicDiary(diaryId));
+    }
+
+    // ユーザープロフィール：ログイン済みなら誰でも閲覧可能（著者一覧・著者ページの表示に使用）、書き込みは本人のみ
     match /users/{userId} {
-      allow read, write: if isSignedIn() && request.auth.uid == userId;
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId;
     }
 
-    // 日記帳：作成者・メンバーが読み書き可能。
+    // 日記帳：著者（memberIds）が読み書き可能。isPublic が true の日記帳は、
+    // ログイン済みの誰でも読み取り（閲覧・みんなの感想への投稿）が可能。
     // 「参加する」操作（自分のuidをmemberIdsに1件だけ追加）は、
-    // まだメンバーでないログイン済みユーザーにも許可する（共有コードを知っていれば参加できる）。
+    // まだ著者でないログイン済みユーザーにも許可する（共有コード＝日記帳IDを知っていれば参加できる）。
     match /diaries/{diaryId} {
       allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid &&
         request.resource.data.memberIds == [request.auth.uid];
 
-      allow read: if isMember(diaryId);
+      allow read: if isSignedIn() && (
+        request.auth.uid in resource.data.memberIds ||
+        resource.data.get('isPublic', false) == true
+      );
 
       allow update: if isSignedIn() && (
-        // 既存メンバーによる更新
+        // 既存の著者による更新（公開設定の切り替えも含む）
         request.auth.uid in resource.data.memberIds ||
         // 新規参加：自分のuidだけをmemberIdsに追加する更新
         (
@@ -39,9 +55,18 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
 
-      // 日記の記録：日記帳のメンバーのみ読み書き可能
+      // 日記の記録：著者は読み書き可能。公開されている日記帳は誰でも読み取りのみ可能。
       match /entries/{entryId} {
-        allow read, create, update, delete: if isMember(diaryId);
+        allow read: if isParticipant(diaryId);
+        allow create, update, delete: if isMember(diaryId);
+      }
+
+      // みんなの感想：著者、または公開されている日記帳ならログイン済みの誰でも投稿・閲覧可能。
+      // 削除は著者のみ（日記帳ごと削除する際のクリーンアップや、不適切な投稿の整理に使う）。編集はなし。
+      match /impressions/{impressionId} {
+        allow read, create: if isParticipant(diaryId);
+        allow delete: if isMember(diaryId);
+        allow update: if false;
       }
     }
   }
