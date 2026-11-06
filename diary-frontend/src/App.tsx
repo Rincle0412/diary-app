@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useContext, useEffect, useMemo, useState, useRef } from 'react';
 import HTMLFlipBook from 'react-pageflip';
 import { auth, db } from './firebase';
+import { useBookTouchFlip, type FlipDirection } from './useBookTouchFlip';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -22,6 +23,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   where,
   writeBatch,
   type Timestamp,
@@ -94,11 +96,15 @@ const authBtnSmallStyle: React.CSSProperties = {
 const Page = React.forwardRef<HTMLDivElement, {
   title?: string; number?: string; pageIndex: number; currentPage: number;
   isFlipping: boolean; isLeather?: boolean; keepTextVisible?: boolean; fontScale?: number;
+  titleExtra?: React.ReactNode; // 見出しの右側に並べる要素（検索欄など）
   children?: React.ReactNode
 }>((props, ref) => {
   const fontScale = props.fontScale ?? 1;
   const isActive = props.pageIndex === props.currentPage || props.pageIndex === props.currentPage + 1;
-  const shouldBeVisible = props.keepTextVisible ? isActive : (isActive && !props.isFlipping);
+  // 指でめくると前後の見開きが見えるので、隣の見開きの文字もあらかじめ表示しておく
+  const spreadBase = props.currentPage === 0 ? 0 : (props.currentPage % 2 !== 0 ? props.currentPage : props.currentPage - 1);
+  const isNearSpread = props.pageIndex >= spreadBase - 2 && props.pageIndex <= spreadBase + 3;
+  const shouldBeVisible = props.keepTextVisible ? isActive : (isNearSpread && !props.isFlipping);
   const [showText, setShowText] = useState(false);
 
   useEffect(() => {
@@ -158,7 +164,7 @@ const Page = React.forwardRef<HTMLDivElement, {
               transition: showText ? 'all 0.8s cubic-bezier(0.25, 1, 0.5, 1) 0.1s' : 'all 0.4s ease-in-out 0s',
               zoom: fontScale
             }}>
-              {props.title && <h2 style={{ color: props.isLeather ? '#d4af37' : '#3a1c15', borderBottom: props.isLeather ? 'none' : '2px solid #a67b5b', paddingBottom: '8px', marginTop: 0, fontSize: props.isLeather ? '2rem' : '1.5rem', fontFamily: 'serif', textShadow: props.isLeather ? '2px 2px 4px rgba(0,0,0,0.8)' : 'none', flexShrink: 0 }}>{props.title}</h2>}
+              {props.title && <h2 style={{ color: props.isLeather ? '#d4af37' : '#3a1c15', borderBottom: props.isLeather ? 'none' : '2px solid #a67b5b', paddingBottom: '8px', marginTop: 0, fontSize: props.isLeather ? '2rem' : '1.5rem', fontFamily: 'serif', textShadow: props.isLeather ? '2px 2px 4px rgba(0,0,0,0.8)' : 'none', flexShrink: 0, ...(props.titleExtra ? { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' } : {}) }}>{props.titleExtra ? <><span style={{ whiteSpace: 'nowrap' }}>{props.title}</span>{props.titleExtra}</> : props.title}</h2>}
               {props.children && <div style={{ color: props.isLeather ? '#a67b5b' : '#2c1e16', lineHeight: '2', fontSize: '1.05rem', whiteSpace: 'pre-wrap', fontFamily: 'serif', margin: 0, paddingTop: props.isLeather ? '20px' : '16px', flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>{props.children}</div>}
             </div>
           </div>
@@ -186,8 +192,32 @@ const spineColorFor = (id: string) => {
   return SPINE_COLORS[sum % SPINE_COLORS.length];
 };
 
-const BookshelfContent = ({ diaries, currentUid, onSelect, onCreate, onJoin, onShowPublicList, onLogout }: { diaries: DiaryData[], currentUid: string, onSelect: (id: string) => void, onCreate: () => void, onJoin: (code: string) => void, onShowPublicList: () => void, onLogout: () => void }) => {
+const shelfSearchInputStyle: React.CSSProperties = {
+  width: '90%', flexShrink: 0, background: 'rgba(255,255,255,0.05)', border: '1px dashed rgba(166,123,91,0.5)',
+  color: '#d4af37', fontSize: '0.85rem', fontFamily: 'serif', outline: 'none', padding: '6px 10px', boxSizing: 'border-box',
+};
+
+// ---- 本棚（ユーザーごとに複数持てる）----
+// users/{uid} に shelves（本棚の並び順と名前）と shelfOf（diaryId → 本棚ID）を保存する。
+// shelfOf に記録のない本や、削除された本棚を指している本は、最初の本棚に並ぶ。
+type Shelf = { id: string; name: string };
+const DEFAULT_SHELF: Shelf = { id: 'default', name: '本棚' };
+const newShelfId = () => `shelf_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+const shelfSmallBtnStyle: React.CSSProperties = {
+  background: 'transparent', border: '1px solid rgba(166,123,91,0.5)', color: '#a67b5b', fontSize: '0.75rem',
+  fontFamily: 'serif', padding: '2px 8px', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all 0.2s',
+};
+
+const BookshelfContent = ({ diaries, shelves, shelfOf, currentUid, onSelect, onCreate, onJoin, onShowPublicList, onLogout, onAddShelf, onRenameShelf, onDeleteShelf, onMoveBook }: {
+  diaries: DiaryData[], shelves: Shelf[], shelfOf: Record<string, string>, currentUid: string,
+  onSelect: (id: string) => void, onCreate: () => void, onJoin: (code: string) => void, onShowPublicList: () => void, onLogout: () => void,
+  onAddShelf: () => void, onRenameShelf: (shelf: Shelf) => void, onDeleteShelf: (shelf: Shelf) => void, onMoveBook: (diaryId: string, shelfId: string) => void,
+}) => {
   const [joinCode, setJoinCode] = useState('');
+  const [titleFilter, setTitleFilter] = useState('');
+  const [isOrganizing, setIsOrganizing] = useState(false);
+  const [movingDiary, setMovingDiary] = useState<DiaryData | null>(null);
 
   const handleJoinClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -196,60 +226,135 @@ const BookshelfContent = ({ diaries, currentUid, onSelect, onCreate, onJoin, onS
     setJoinCode('');
   };
 
+  const shelfIdOf = (diaryId: string) => {
+    const id = shelfOf[diaryId];
+    return id && shelves.some(s => s.id === id) ? id : shelves[0].id;
+  };
+  const keyword = titleFilter.trim().toLowerCase();
+
+  const handleSpineClick = (d: DiaryData) => {
+    if (isOrganizing) setMovingDiary(d);
+    else onSelect(d.id);
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', height: '100%', overflow: 'hidden' }}>
-      <h1 style={{ color: '#d4af37', fontSize: '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', marginBottom: '15px', flexShrink: 0 }}>本棚</h1>
-      <div
-        className="custom-scroll"
-        style={{
-          width: '100%', flexGrow: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden',
-          display: 'flex', alignItems: 'flex-end', gap: '6px', padding: '14px 16px 0',
-          boxSizing: 'border-box', borderBottom: '8px solid #3a2410',
-          boxShadow: '0 6px 8px rgba(0,0,0,0.5), inset 0 -4px 6px rgba(0,0,0,0.3)',
-        }}
-      >
-        {diaries.length === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', width: '100%', textAlign: 'center', alignSelf: 'center' }}>まだ本がありません</div>}
-        {diaries.map((d, i) => (
-          <div
-            key={d.id}
-            title={d.title}
-            onClick={(e) => { e.stopPropagation(); onSelect(d.id); }}
-            style={{
-              width: i % 4 === 0 ? '38px' : i % 4 === 1 ? '50px' : i % 4 === 2 ? '42px' : '56px',
-              height: i % 3 === 0 ? '175px' : i % 3 === 1 ? '160px' : '190px', flexShrink: 0,
-              backgroundColor: spineColorFor(d.id), borderRadius: '2px 2px 0 0',
-              border: '1px solid rgba(0,0,0,0.5)', borderBottom: 'none',
-              boxShadow: 'inset -4px 0 8px rgba(255,255,255,0.08), inset 4px 0 8px rgba(0,0,0,0.35), 3px 0 6px rgba(0,0,0,0.4)',
-              cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              position: 'relative', transition: 'transform 0.15s ease',
-            }}
-            onMouseOver={e => { e.currentTarget.style.transform = 'translateY(-10px)'; }}
-            onMouseOut={e => { e.currentTarget.style.transform = 'translateY(0)'; }}
-          >
-            {d.ownerId !== currentUid && <span style={{ position: 'absolute', top: '6px', fontSize: '0.65rem' }} title="共同執筆者として参加中">👥</span>}
-            {d.isPublic && <span style={{ position: 'absolute', top: '6px', right: '6px', fontSize: '0.65rem' }} title="公開中">🌐</span>}
-            <span style={{ writingMode: 'vertical-rl', color: '#e8d9b0', fontFamily: 'serif', fontSize: '0.8rem', letterSpacing: '1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxHeight: '85%', marginTop: '10px' }}>{d.title}</span>
-          </div>
-        ))}
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
+      <h1 style={{ color: '#d4af37', fontSize: '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', margin: '10px 0 12px', flexShrink: 0 }}>書斎</h1>
+      <div style={{ display: 'flex', gap: '8px', width: '90%', flexShrink: 0 }}>
+        <input value={titleFilter} onChange={e => setTitleFilter(e.target.value)} placeholder="本のタイトルで探す..." style={{ ...shelfSearchInputStyle, width: 'auto', flexGrow: 1, minWidth: 0 }} />
+        <button
+          onClick={(e) => { e.stopPropagation(); setIsOrganizing(v => !v); setMovingDiary(null); }}
+          style={{ ...authBtnSmallStyle, fontSize: '0.85rem', whiteSpace: 'nowrap', backgroundColor: isOrganizing ? 'rgba(212,175,55,0.2)' : 'transparent', borderColor: isOrganizing ? '#d4af37' : 'rgba(166,123,91,0.5)' }}
+        >{isOrganizing ? '整理を終える' : '◆ 整理する'}</button>
       </div>
-      <button onClick={(e) => { e.stopPropagation(); onCreate(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: '18px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 新しい本をつくる</button>
+      {isOrganizing && <div style={{ width: '90%', color: '#d4af37', fontSize: '0.8rem', fontFamily: 'serif', marginTop: '6px', flexShrink: 0 }}>移したい本の背表紙をクリックしてください。本棚の名前の変更・削除もできます。</div>}
+
+      <div className="custom-scroll" style={{ width: '100%', flexGrow: 1, minHeight: 0, overflowY: 'auto', marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        {shelves.map(shelf => {
+          const shelfBooks = diaries.filter(d => shelfIdOf(d.id) === shelf.id);
+          const visibleBooks = keyword ? shelfBooks.filter(d => d.title.toLowerCase().includes(keyword)) : shelfBooks;
+          return (
+            <div key={shelf.id} style={{ flexShrink: 0, padding: '0 16px' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '6px' }}>
+                <span style={{ color: '#d4af37', fontFamily: 'serif', fontSize: '1.05rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shelf.name}</span>
+                <span style={{ color: '#a67b5b', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{shelfBooks.length} 冊</span>
+                <span style={{ flexGrow: 1 }} />
+                {isOrganizing && <button onClick={(e) => { e.stopPropagation(); onRenameShelf(shelf); }} style={shelfSmallBtnStyle}>名前を変える</button>}
+                {isOrganizing && shelf.id !== DEFAULT_SHELF.id && <button onClick={(e) => { e.stopPropagation(); onDeleteShelf(shelf); }} style={{ ...shelfSmallBtnStyle, color: '#b5651d', borderColor: 'rgba(181,101,29,0.6)' }}>削除</button>}
+              </div>
+              <div
+                className="custom-scroll"
+                style={{
+                  width: '100%', height: '150px', overflowX: 'auto', overflowY: 'hidden',
+                  display: 'flex', alignItems: 'flex-end', gap: '6px', padding: '10px 8px 0',
+                  boxSizing: 'border-box', borderBottom: '8px solid #3a2410',
+                  boxShadow: '0 6px 8px rgba(0,0,0,0.5), inset 0 -4px 6px rgba(0,0,0,0.3)',
+                }}
+              >
+                {visibleBooks.length === 0 && (
+                  <div style={{ color: '#a67b5b', fontStyle: 'italic', width: '100%', textAlign: 'center', alignSelf: 'center', fontSize: '0.85rem' }}>
+                    {keyword && shelfBooks.length > 0 ? '条件に合う本はない' : 'まだ本がありません'}
+                  </div>
+                )}
+                {/* 背表紙の幅・高さは絞り込みや移動で変わらないよう、本全体での並び順から決める */}
+                {visibleBooks.map(d => [d, diaries.indexOf(d)] as const).map(([d, i]) => (
+                  <div
+                    key={d.id}
+                    title={d.title}
+                    onClick={(e) => { e.stopPropagation(); handleSpineClick(d); }}
+                    style={{
+                      width: i % 4 === 0 ? '38px' : i % 4 === 1 ? '50px' : i % 4 === 2 ? '42px' : '56px',
+                      height: i % 3 === 0 ? '120px' : i % 3 === 1 ? '108px' : '132px', flexShrink: 0,
+                      backgroundColor: spineColorFor(d.id), borderRadius: '2px 2px 0 0',
+                      border: '1px solid rgba(0,0,0,0.5)', borderBottom: 'none',
+                      outline: isOrganizing ? '1px dashed rgba(212,175,55,0.7)' : 'none', outlineOffset: '2px',
+                      boxShadow: 'inset -4px 0 8px rgba(255,255,255,0.08), inset 4px 0 8px rgba(0,0,0,0.35), 3px 0 6px rgba(0,0,0,0.4)',
+                      cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      position: 'relative', transition: 'transform 0.15s ease',
+                    }}
+                    onMouseOver={e => { e.currentTarget.style.transform = 'translateY(-10px)'; }}
+                    onMouseOut={e => { e.currentTarget.style.transform = 'translateY(0)'; }}
+                  >
+                    {d.ownerId !== currentUid && <span style={{ position: 'absolute', top: '6px', fontSize: '0.65rem' }} title="共同執筆者として参加中">👥</span>}
+                    {d.isPublic && <span style={{ position: 'absolute', top: '6px', right: '6px', fontSize: '0.65rem' }} title="公開中">🌐</span>}
+                    <span style={{ writingMode: 'vertical-rl', color: '#e8d9b0', fontFamily: 'serif', fontSize: '0.8rem', letterSpacing: '1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxHeight: '80%', marginTop: '10px' }}>{d.title}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        <button onClick={(e) => { e.stopPropagation(); onAddShelf(); }} style={{ ...authBtnSmallStyle, alignSelf: 'center', width: '90%', flexShrink: 0, borderStyle: 'dashed', fontSize: '0.9rem', marginBottom: '6px' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 本棚を増やす</button>
+      </div>
+
+      <button onClick={(e) => { e.stopPropagation(); onCreate(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: '14px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 新しい本をつくる</button>
       <div style={{ display: 'flex', gap: '8px', width: '90%', marginTop: '10px', flexShrink: 0 }}>
         <input value={joinCode} onChange={e => setJoinCode(e.target.value)} onClick={e => e.stopPropagation()} placeholder="共有コードで参加（共同執筆者）" style={{ flexGrow: 1, background: 'rgba(255,255,255,0.05)', border: '1px dashed rgba(166,123,91,0.5)', color: '#d4af37', fontSize: '0.85rem', fontFamily: 'serif', outline: 'none', padding: '6px 10px', boxSizing: 'border-box' }} />
         <button onClick={handleJoinClick} style={{ ...authBtnSmallStyle, whiteSpace: 'nowrap' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>参加</button>
       </div>
       <button onClick={(e) => { e.stopPropagation(); onShowPublicList(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: '10px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>◆ 公開本一覧へ</button>
-      <button onClick={(e) => { e.stopPropagation(); onLogout(); }} style={{ marginTop: '15px', background: 'transparent', border: 'none', color: '#8b4513', fontSize: '0.85rem', cursor: 'pointer', opacity: 0.7, transition: 'all 0.3s ease', flexShrink: 0 }} onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = '#800000'; }} onMouseOut={e => { e.currentTarget.style.opacity = '0.7'; e.currentTarget.style.color = '#8b4513'; }}>◆ ログアウト</button>
+      <button onClick={(e) => { e.stopPropagation(); onLogout(); }} style={{ marginTop: '12px', background: 'transparent', border: 'none', color: '#8b4513', fontSize: '0.85rem', cursor: 'pointer', opacity: 0.7, transition: 'all 0.3s ease', flexShrink: 0 }} onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = '#800000'; }} onMouseOut={e => { e.currentTarget.style.opacity = '0.7'; e.currentTarget.style.color = '#8b4513'; }}>◆ ログアウト</button>
+
+      {movingDiary && (
+        <div onClick={() => setMovingDiary(null)} style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '80%', maxHeight: '80%', display: 'flex', flexDirection: 'column', backgroundColor: '#1f140e', border: '1px solid #a67b5b', boxShadow: '0 0 30px rgba(0,0,0,0.8)', padding: '20px', boxSizing: 'border-box' }}>
+            <div style={{ color: '#d4af37', fontFamily: 'serif', fontSize: '1rem', marginBottom: '14px', lineHeight: '1.6', flexShrink: 0 }}>「{movingDiary.title}」を<br />どの本棚へ移しますか？</div>
+            <div className="custom-scroll" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', minHeight: 0 }}>
+              {shelves.map(shelf => {
+                const isCurrent = shelfIdOf(movingDiary.id) === shelf.id;
+                return (
+                  <button
+                    key={shelf.id} disabled={isCurrent}
+                    onClick={(e) => { e.stopPropagation(); onMoveBook(movingDiary.id, shelf.id); setMovingDiary(null); }}
+                    style={{ ...authBtnSmallStyle, textAlign: 'left', flexShrink: 0, opacity: isCurrent ? 0.45 : 1, cursor: isCurrent ? 'default' : 'pointer' }}
+                    onMouseOver={e => { if (!isCurrent) e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'; }} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}
+                  >◆ {shelf.name}{isCurrent ? '（今ここにある）' : ''}</button>
+                );
+              })}
+            </div>
+            <button onClick={(e) => { e.stopPropagation(); setMovingDiary(null); }} style={{ background: 'transparent', border: 'none', color: '#a67b5b', fontSize: '0.85rem', cursor: 'pointer', marginTop: '14px', alignSelf: 'flex-end', flexShrink: 0 }}>やめる</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
 
 const PublicListContent = ({ diaries, onSelect, onBack }: { diaries: DiaryData[], onSelect: (diary: DiaryData) => void, onBack: () => void }) => {
+  const [titleFilter, setTitleFilter] = useState('');
+  const keyword = titleFilter.trim().toLowerCase();
+  const visibleDiaries = keyword ? diaries.filter(d => d.title.toLowerCase().includes(keyword)) : diaries;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', height: '100%', overflow: 'hidden' }}>
       <h1 style={{ color: '#d4af37', fontSize: '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', marginBottom: '15px', flexShrink: 0 }}>公開本一覧</h1>
+      {diaries.length > 0 && (
+        <input value={titleFilter} onChange={e => setTitleFilter(e.target.value)} placeholder="本のタイトルで探す..." style={{ ...shelfSearchInputStyle, marginBottom: '12px' }} />
+      )}
       <div className="custom-scroll" style={{ width: '90%', flexGrow: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {diaries.length === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '30px' }}>まだ公開されている本はありません</div>}
-        {diaries.map(d => (
+        {diaries.length > 0 && visibleDiaries.length === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '30px' }}>条件に合う本がありません</div>}
+        {visibleDiaries.map(d => (
           <div
             key={d.id}
             onClick={(e) => { e.stopPropagation(); onSelect(d); }}
@@ -544,6 +649,77 @@ const ImpressionsContent = ({ impressions, onSubmit }: { impressions: Impression
   );
 };
 
+// ---- 日々の記録の絞り込み ----
+// 検索語は「日々の記録」の目次ページすべてで共有する。App本体のstateに置くと入力のたびに
+// 本全体（react-pageflip）が再描画されるため、本を包むProviderの中だけで持つ。
+const EntryFilterContext = React.createContext<{
+  query: string;
+  setQuery: (query: string) => void;
+} | null>(null);
+
+const EntryFilterProvider = ({ children }: { children: React.ReactNode }) => {
+  const [query, setQuery] = useState('');
+  const value = useMemo(() => ({ query, setQuery }), [query]);
+  return <EntryFilterContext.Provider value={value}>{children}</EntryFilterContext.Provider>;
+};
+
+// 題名・本文・著者名のいずれかに、空白で区切ったすべての語が含まれる記録を残す
+const filterEntries = (entries: DiaryEntry[], query: string) => {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const indexed = entries.map((entry, index) => ({ entry, index }));
+  if (terms.length === 0) return indexed;
+  return indexed.filter(({ entry }) => {
+    const haystack = `${entry.title}\n${entry.content}\n${entry.authorName ?? ''}`.toLowerCase();
+    return terms.every(t => haystack.includes(t));
+  });
+};
+
+const DiaryTocSearchBox = () => {
+  const ctx = useContext(EntryFilterContext);
+  if (!ctx) return null;
+  return (
+    <input
+      value={ctx.query} placeholder="記録を探す..."
+      onChange={e => ctx.setQuery(e.target.value)}
+      onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
+      style={{ width: '45%', minWidth: 0, background: 'rgba(255,255,255,0.3)', border: 'none', borderBottom: '1px dashed #a67b5b', color: '#3a1c15', fontSize: '0.85rem', fontWeight: 'normal', fontFamily: 'serif', outline: 'none', padding: '3px 6px', boxSizing: 'border-box' }}
+    />
+  );
+};
+
+const DiaryTocList = ({ entries, tocPageNumber, perPage, onJump }: {
+  entries: DiaryEntry[];
+  tocPageNumber: number;
+  perPage: number;
+  onJump: (e: React.MouseEvent | React.PointerEvent, entryIndex: number) => void;
+}) => {
+  const ctx = useContext(EntryFilterContext);
+  const query = ctx?.query ?? '';
+  const isFiltering = query.trim() !== '';
+  const matched = filterEntries(entries, query);
+  const pageItems = matched.slice(tocPageNumber * perPage, (tocPageNumber + 1) * perPage);
+
+  const itemStyle: React.CSSProperties = { cursor: 'pointer', borderBottom: '1px dotted rgba(166,123,91,0.5)', paddingBottom: '6px', fontSize: '1.05rem', transition: 'all 0.2s', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' };
+  const emptyStyle: React.CSSProperties = { color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '30px' };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginTop: '10px' }}>
+      {pageItems.map(({ entry, index }) => (
+        <div
+          key={`toc-item-${entry.id || index}`} onClick={(e) => onJump(e, index)}
+          className="toc-link" style={itemStyle}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '65%', fontFamily: 'serif' }}>{entry.title}</span>
+          <span style={{ fontSize: '0.85rem', color: '#a67b5b', fontFamily: 'serif' }}>{formatDate(parseEntryDate(entry.entry_date))}</span>
+        </div>
+      ))}
+      {tocPageNumber === 0 && matched.length === 0 && (
+        <div style={emptyStyle}>{isFiltering ? '該当する記録は見つからない...' : 'まだ記録は刻まれていない...'}</div>
+      )}
+    </div>
+  );
+};
+
 function App() {
   const [currentPage, setCurrentPage] = useState(0);
   const [bookState, setBookState] = useState('read');
@@ -561,6 +737,9 @@ function App() {
   const [selectedAuthorUid, setSelectedAuthorUid] = useState<string | null>(null);
   const [viewedAuthorProfile, setViewedAuthorProfile] = useState<{ name: string, bio: string, createdAt: string }>({ name: "詠唱中...", bio: "...", createdAt: "..." });
   const [authResolved, setAuthResolved] = useState(false);
+  // 自分の本棚の一覧と、どの本をどの本棚に置いているか（ユーザーごとの設定として users/{uid} に保存する）
+  const [shelves, setShelves] = useState<Shelf[]>([DEFAULT_SHELF]);
+  const [shelfOf, setShelfOf] = useState<Record<string, string>>({});
 
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const isAuthor = !!diaryData && !!currentUser && diaryData.memberIds.includes(currentUser.uid);
@@ -631,6 +810,8 @@ function App() {
       } else {
         setCurrentUser(null);
         setActiveDiaryId(null);
+        setShelves([DEFAULT_SHELF]);
+        setShelfOf({});
       }
       setAuthResolved(true);
     });
@@ -671,6 +852,23 @@ function App() {
         const data = snap.data();
         const createdAt: Timestamp | undefined = data.createdAt;
         setUserProfile({ name: data.username, bio: data.bio || '', createdAt: createdAt ? formatDate(createdAt.toDate()) : '' });
+        if (Array.isArray(data.shelves)) {
+          const stored = data.shelves as Shelf[];
+          setShelves(stored.some(s => s.id === DEFAULT_SHELF.id) ? stored : [DEFAULT_SHELF, ...stored]);
+          setShelfOf(data.shelfOf || {});
+        } else {
+          // 以前の版の「分類」（shelfCategories: diaryId → 分類名）があれば、同じ名前の本棚に移し替える
+          const oldCategories: Record<string, string> = data.shelfCategories || {};
+          const names = [...new Set(Object.values(oldCategories))];
+          const migratedShelves = [DEFAULT_SHELF, ...names.map(name => ({ id: newShelfId(), name }))];
+          const migratedShelfOf = Object.fromEntries(Object.entries(oldCategories).map(([diaryId, name]) => [diaryId, migratedShelves.find(s => s.name === name)!.id]));
+          setShelves(migratedShelves);
+          setShelfOf(migratedShelfOf);
+          if (names.length > 0) {
+            updateDoc(doc(db, 'users', currentUser.uid), { shelves: migratedShelves, shelfOf: migratedShelfOf, shelfCategories: deleteField() })
+              .catch(err => console.error('本棚データの移行に失敗しました', err));
+          }
+        }
       }
     });
     return unsubscribe;
@@ -751,7 +949,7 @@ function App() {
 
   const ENTRIES_PER_TOC_PAGE = 7;
   let diaryTocPagesCount = Math.max(2, Math.ceil(entries.length / ENTRIES_PER_TOC_PAGE));
-  if (diaryTocPagesCount % 2 !== 0) diaryTocPagesCount++; 
+  if (diaryTocPagesCount % 2 !== 0) diaryTocPagesCount++;
 
   const diaryTocStartIndex = 7;
   const diaryStartIndex = diaryTocStartIndex + diaryTocPagesCount;
@@ -830,6 +1028,9 @@ function App() {
   };
 
   const handleStateChange = (e: any) => {
+    // 指でめくっている間は再描画せず、文字も表示したままにする
+    if (e.data === 'user_fold') return;
+    if (e.data === 'read') bookTouch.onBookSettled();
     setBookState(e.data);
     if (bookRef.current) {
       const actualCurrent = bookRef.current.pageFlip().getCurrentPageIndex();
@@ -988,6 +1189,24 @@ function App() {
   };
 
 
+  // 通常のページは指に追従してめくる。表紙の開閉は本の移動と拡大を伴うので、スワイプで既存の動きを再生する
+  const getTouchCoverAction = (direction: FlipDirection) => {
+    if (direction === 'forward') {
+      if (currentPage === backCoverIndex) return 'none';
+      return currentPage === 0 || currentPage === insideBackIndex - 1 ? 'cover' : 'page';
+    }
+    if (currentPage === 0) return 'none';
+    return currentPage === 1 || currentPage === backCoverIndex ? 'cover' : 'page';
+  };
+
+  const bookTouch = useBookTouchFlip({
+    getPageFlip: () => bookRef.current?.pageFlip(),
+    isBusy: () => isAnimating.current || !!appContainerRef.current?.classList.contains('is-pre-flipping'),
+    setBusy: (busy) => { isAnimating.current = busy; },
+    getCoverAction: getTouchCoverAction,
+    onCoverSwipe: (direction, e) => { if (direction === 'forward') goNext(e); else goPrev(e); },
+  });
+
   const handleSaveEntry = async () => {
     const titleVal = titleRef.current?.value || '';
     const contentVal = contentRef.current?.value || '';
@@ -1065,10 +1284,64 @@ function App() {
       entriesSnap.forEach(d => batch.delete(d.ref));
       impressionsSnap.forEach(d => batch.delete(d.ref));
       batch.delete(doc(db, 'diaries', diaryData.id));
+      if (shelfOf[diaryData.id]) {
+        batch.update(doc(db, 'users', currentUser.uid), { [`shelfOf.${diaryData.id}`]: deleteField() });
+      }
       await batch.commit();
       setActiveDiaryId(null);
       setOpenedPublicDiary(null);
     } catch (err) { console.error(err); alert('削除に失敗しました。'); }
+  };
+
+  const SHELF_NAME_MAX = 20;
+  const askShelfName = (message: string, initial: string) => {
+    const input = window.prompt(message, initial);
+    if (input === null) return null;
+    const name = input.trim().slice(0, SHELF_NAME_MAX);
+    if (!name) { alert('本棚の名前を入力してください。'); return null; }
+    return name;
+  };
+
+  const handleAddShelf = async () => {
+    if (!currentUser) return;
+    const name = askShelfName(`新しい本棚の名前を入力してください（${SHELF_NAME_MAX}文字まで）`, '新しい本棚');
+    if (!name) return;
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), { shelves: [...shelves, { id: newShelfId(), name }] });
+    } catch (err) { console.error(err); alert('本棚の追加に失敗しました。'); }
+  };
+
+  const handleRenameShelf = async (shelf: Shelf) => {
+    if (!currentUser) return;
+    const name = askShelfName(`本棚の新しい名前を入力してください（${SHELF_NAME_MAX}文字まで）`, shelf.name);
+    if (!name || name === shelf.name) return;
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), { shelves: shelves.map(s => s.id === shelf.id ? { ...s, name } : s) });
+    } catch (err) { console.error(err); alert('名前の変更に失敗しました。'); }
+  };
+
+  const handleDeleteShelf = async (shelf: Shelf) => {
+    if (!currentUser || shelf.id === DEFAULT_SHELF.id) return;
+    if (!window.confirm(`本棚「${shelf.name}」を削除しますか？\n中の本は消えずに「${shelves[0].name}」へ戻ります。`)) return;
+    // この本棚に置いていた本の記録を消すと、その本は最初の本棚に並ぶ
+    const releasedBooks = Object.entries(shelfOf).filter(([, shelfId]) => shelfId === shelf.id).map(([diaryId]) => diaryId);
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        shelves: shelves.filter(s => s.id !== shelf.id),
+        ...Object.fromEntries(releasedBooks.map(diaryId => [`shelfOf.${diaryId}`, deleteField()])),
+      });
+    } catch (err) { console.error(err); alert('本棚の削除に失敗しました。'); }
+  };
+
+  const handleMoveBook = async (diaryId: string, shelfId: string) => {
+    if (!currentUser) return;
+    try {
+      await updateDoc(doc(db, 'users', currentUser.uid), {
+        // 本棚一覧がまだ保存されていない（最初の本棚しかない）場合に備えて、一覧も一緒に保存する
+        shelves,
+        [`shelfOf.${diaryId}`]: shelfId === DEFAULT_SHELF.id ? deleteField() : shelfId,
+      });
+    } catch (err) { console.error(err); alert('本の移動に失敗しました。'); }
   };
 
   const handleCreateBook = async () => {
@@ -1132,14 +1405,13 @@ function App() {
     <Page key="cover-inside" pageIndex={1} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} isLeather={true}></Page>,
     <Page key="toc" pageIndex={2} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title="目次">
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginTop: '20px' }}>
-        <div onClick={(e) => jumpToPage(e, authorListLeftIndex)} onPointerDown={(e) => jumpToPage(e, authorListLeftIndex)} style={tocItemStyle} onMouseOver={e => e.currentTarget.style.color = '#d4af37'} onMouseOut={e => e.currentTarget.style.color = '#2c1e16'}>◆ 著者</div>
-        <div onClick={(e) => jumpToPage(e, diaryTocStartIndex)} onPointerDown={(e) => jumpToPage(e, diaryTocStartIndex)} style={tocItemStyle} onMouseOver={e => e.currentTarget.style.color = '#d4af37'} onMouseOut={e => e.currentTarget.style.color = '#2c1e16'}>◆ 日々の記録</div>
-        {isAuthor && <div onClick={(e) => jumpToPage(e, createPageIndex)} onPointerDown={(e) => jumpToPage(e, createPageIndex)} style={tocItemStyle} onMouseOver={e => e.currentTarget.style.color = '#d4af37'} onMouseOut={e => e.currentTarget.style.color = '#2c1e16'}>◆ 新しい記録を書く</div>}
-        <div onClick={(e) => jumpToPage(e, impressionsPageIndex)} onPointerDown={(e) => jumpToPage(e, impressionsPageIndex)} style={tocItemStyle} onMouseOver={e => e.currentTarget.style.color = '#d4af37'} onMouseOut={e => e.currentTarget.style.color = '#2c1e16'}>◆ みんなの感想</div>
+        <div onClick={(e) => jumpToPage(e, authorListLeftIndex)} className="toc-link" style={tocItemStyle}>◆ 著者</div>
+        <div onClick={(e) => jumpToPage(e, diaryTocStartIndex)} className="toc-link" style={tocItemStyle}>◆ 日々の記録</div>        {isAuthor && <div onClick={(e) => jumpToPage(e, createPageIndex)} className="toc-link" style={tocItemStyle}>◆ 新しい記録を書く</div>}
+        <div onClick={(e) => jumpToPage(e, impressionsPageIndex)} className="toc-link" style={tocItemStyle}>◆ みんなの感想</div>
         {isAuthor ? (
-          <div onClick={(e) => jumpToPage(e, settingsPageIndex)} onPointerDown={(e) => jumpToPage(e, settingsPageIndex)} style={tocItemStyle} onMouseOver={e => e.currentTarget.style.color = '#d4af37'} onMouseOut={e => e.currentTarget.style.color = '#2c1e16'}>◆ 設定</div>
+          <div onClick={(e) => jumpToPage(e, settingsPageIndex)} className="toc-link" style={tocItemStyle}>◆ 設定</div>
         ) : (
-          <div onClick={handleReturnToShelf} onPointerDown={handleReturnToShelf} style={tocItemStyle} onMouseOver={e => e.currentTarget.style.color = '#d4af37'} onMouseOut={e => e.currentTarget.style.color = '#2c1e16'}>◆ 本棚に戻る</div>
+          <div onClick={handleReturnToShelf} className="toc-link" style={tocItemStyle}>◆ 本棚に戻る</div>
         )}
       </div>
     </Page>
@@ -1154,10 +1426,7 @@ function App() {
           <div
             key={uid}
             onClick={(e) => { setSelectedAuthorUid(uid); jumpToPage(e, myPageLeftIndex); }}
-            onPointerDown={(e) => { setSelectedAuthorUid(uid); jumpToPage(e, myPageLeftIndex); }}
-            style={tocItemStyle}
-            onMouseOver={e => e.currentTarget.style.color = '#d4af37'}
-            onMouseOut={e => e.currentTarget.style.color = '#2c1e16'}
+            className="toc-link" style={tocItemStyle}
           >
             ◆ {name}{uid === diaryData?.ownerId ? '（所有者）' : ''}
           </div>
@@ -1207,32 +1476,18 @@ function App() {
     </Page>
   );
 
-  const diaryTocItemStyle = { cursor: 'pointer', borderBottom: '1px dotted rgba(166,123,91,0.5)', paddingBottom: '6px', fontSize: '1.05rem', transition: 'all 0.2s', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' };
+  // 目次のページ数は（絞り込みに関係なく）全記録数から決める。絞り込み中は一致した記録を
+  // 先頭の目次ページから詰めて表示し、余ったページは空欄になる。こうすると入力のたびに
+  // 本のページ構成が変わらず、各記録ページの位置もずれない。
+  const handleJumpToEntry = (e: React.MouseEvent | React.PointerEvent, entryIndex: number) => jumpToPage(e, diaryStartIndex + entryIndex);
 
   for (let i = 0; i < diaryTocPagesCount; i++) {
     const pageIndex = diaryTocStartIndex + i;
-    const startIndex = i * ENTRIES_PER_TOC_PAGE;
-    const pageEntries = entries.slice(startIndex, startIndex + ENTRIES_PER_TOC_PAGE);
     const pageTitle = (i % 2 === 0) ? "日々の記録" : "　";
 
     bookPages.push(
-      <Page key={`diary-toc-${i}`} pageIndex={pageIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title={pageTitle}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginTop: '10px' }}>
-          {pageEntries.map((entry, idx) => {
-            const actualEntryIndex = startIndex + idx;
-            const targetPageIndex = diaryStartIndex + actualEntryIndex;
-            return (
-              <div 
-                key={`toc-item-${entry.id || idx}`} onClick={(e) => jumpToPage(e, targetPageIndex)} onPointerDown={(e) => jumpToPage(e, targetPageIndex)} 
-                style={diaryTocItemStyle} onMouseOver={e => { e.currentTarget.style.color = '#d4af37'; e.currentTarget.style.borderColor = '#d4af37'; }} onMouseOut={e => { e.currentTarget.style.color = '#2c1e16'; e.currentTarget.style.borderColor = 'rgba(166,123,91,0.5)'; }}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '65%', fontFamily: 'serif' }}>{entry.title}</span>
-                <span style={{ fontSize: '0.85rem', color: '#a67b5b', fontFamily: 'serif' }}>{formatDate(parseEntryDate(entry.entry_date))}</span>
-              </div>
-            );
-          })}
-          {pageEntries.length === 0 && i === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '30px' }}>まだ記録は刻まれていない...</div>}
-        </div>
+      <Page key={`diary-toc-${i}`} pageIndex={pageIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title={pageTitle} titleExtra={i === 0 ? <DiaryTocSearchBox /> : undefined}>
+        <DiaryTocList entries={entries} tocPageNumber={i} perPage={ENTRIES_PER_TOC_PAGE} onJump={handleJumpToEntry} />
       </Page>
     );
   }
@@ -1300,7 +1555,7 @@ function App() {
             {showPublicList ? (
               <PublicListContent diaries={publicDiaries} onSelect={handleSelectPublicDiary} onBack={() => setShowPublicList(false)} />
             ) : (
-              <BookshelfContent diaries={myDiaries} currentUid={currentUser.uid} onSelect={setActiveDiaryId} onCreate={handleCreateBook} onJoin={handleJoinDiary} onShowPublicList={() => setShowPublicList(true)} onLogout={handleShelfLogout} />
+              <BookshelfContent diaries={myDiaries} shelves={shelves} shelfOf={shelfOf} onAddShelf={handleAddShelf} onRenameShelf={handleRenameShelf} onDeleteShelf={handleDeleteShelf} onMoveBook={handleMoveBook} currentUid={currentUser.uid} onSelect={setActiveDiaryId} onCreate={handleCreateBook} onJoin={handleJoinDiary} onShowPublicList={() => setShowPublicList(true)} onLogout={handleShelfLogout} />
             )}
           </div>
         </div>
@@ -1321,6 +1576,13 @@ function App() {
         .custom-scroll::-webkit-scrollbar { width: 4px; }
         .custom-scroll::-webkit-scrollbar-track { background: transparent; }
         .custom-scroll::-webkit-scrollbar-thumb { background: #a67b5b; border-radius: 10px; }
+        /* touch-action はスクロール領域の内側へ引き継がれないので、本の中のすべての要素に指定する。
+           横の動きはページめくりに使い、ブラウザの「戻る」操作が割り込まないようにする */
+        .book-touch-area, .book-touch-area * { touch-action: pan-y; }
+        html, body { overscroll-behavior-x: none; }
+        /* 色はCSSの:hoverで付ける。JSのmouseoutは、クリックでページがめくれて項目が隠れると届かず、色が残ってしまう。
+           タッチ端末ではタップ後に:hoverが残るので、マウスなどポインタのある環境に限定する */
+        @media (hover: hover) { .toc-link:hover { color: #d4af37; border-color: #d4af37 !important; } }
         .is-pre-flipping .page-content-wrapper { opacity: 0 !important; filter: blur(8px) !important; transform: scale(0.98) !important; transition: all 0.3s ease-out 0s !important; }
         @keyframes pulse { 0% { opacity: 0.4; } 50% { opacity: 1; text-shadow: 0 0 10px rgba(212,175,55,0.5); } 100% { opacity: 0.4; } }
       `}</style>
@@ -1384,7 +1646,7 @@ function App() {
         </div>
       )}
       
-      <div style={{ position: 'relative', transform: `translateX(${shiftX}) scale(${isZoomed ? 1.35 : 1})`, transition: 'transform 0.8s', width: `${pageSize.width * 2}px`, height: `${pageSize.height}px` }}>
+      <div {...bookTouch.handlers} className="book-touch-area" style={{ position: 'relative', transform: `translateX(${shiftX}) scale(${isZoomed ? 1.35 : 1})`, transition: 'transform 0.8s', width: `${pageSize.width * 2}px`, height: `${pageSize.height}px` }}>
         {currentUser && (
           <>
             <div style={{ ...staticLeatherStyle, left: 0, opacity: currentPage > 1 ? 1 : 0, border: '2px solid #0a0402', borderRight: 'none' }} />
@@ -1392,6 +1654,7 @@ function App() {
           </>
         )}
 
+        <EntryFilterProvider key={activeDiaryId ?? 'no-diary'}>
         <HTMLFlipBook
           key={`${bookKey}-${pageSize.width}-${pageSize.height}`}
           className=""
@@ -1423,6 +1686,7 @@ function App() {
         >
           {bookPages}
         </HTMLFlipBook>
+        </EntryFilterProvider>
       </div>
       </div>
     </>
