@@ -1,1 +1,6 @@
 .firebase/
+
+# 発表・提出用の資料（GitHubには上げない）
+*.pptx
+*.ppt
+プレゼン資料*.txt
