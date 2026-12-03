@@ -538,7 +538,7 @@ const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: 
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <div style={{ marginBottom: '15px', flexShrink: 0 }}>
         <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '5px' }}>ユーザー名</div>
-        <input type="text" readOnly={!isEditing} value={isEditing ? tempData.name : initialProfile.name} maxLength={50} onChange={e => setTempData({ ...tempData, name: e.target.value })} style={inputStyle} />
+        <input type="text" aria-label="ユーザー名" readOnly={!isEditing} value={isEditing ? tempData.name : initialProfile.name} maxLength={50} onChange={e => setTempData({ ...tempData, name: e.target.value })} style={inputStyle} />
       </div>
       <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', position: 'relative', overflow: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '8px', flexShrink: 0 }}>
@@ -554,7 +554,7 @@ const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: 
         </div>
         {isEditing ? (
           <>
-            <textarea value={tempData.bio} maxLength={200} onChange={e => setTempData({ ...tempData, bio: e.target.value })} className="custom-scroll" style={{ ...antiqueScrollbarStyle, width: '100%', flexGrow: 1, background: 'rgba(255,255,255,0.2)', border: '1px dashed rgba(166,123,91,0.5)', color: '#3a1c15', fontSize: '0.95rem', fontFamily: 'serif', lineHeight: '1.8', outline: 'none', resize: 'none', padding: '8px', boxSizing: 'border-box' }} />
+            <textarea aria-label="自己紹介" value={tempData.bio} maxLength={200} onChange={e => setTempData({ ...tempData, bio: e.target.value })} className="custom-scroll" style={{ ...antiqueScrollbarStyle, width: '100%', flexGrow: 1, background: 'rgba(255,255,255,0.2)', border: '1px dashed rgba(166,123,91,0.5)', color: '#3a1c15', fontSize: '0.95rem', fontFamily: 'serif', lineHeight: '1.8', outline: 'none', resize: 'none', padding: '8px', boxSizing: 'border-box' }} />
             <div style={{ position: 'absolute', bottom: '5px', right: '10px', fontSize: '0.75rem', color: '#a67b5b', pointerEvents: 'none' }}>{tempData.bio.length} / 200</div>
           </>
         ) : (
@@ -634,9 +634,9 @@ const EntryPageContent = ({ entry, diaryId, canEdit }: { entry: DiaryEntry, diar
   if (isEditing) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <input value={temp.title} onChange={e => setTemp({ ...temp, title: e.target.value })} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', borderBottom: '1px dashed #a67b5b', color: '#3a1c15', fontSize: '1.5rem', fontFamily: 'serif', outline: 'none', width: '100%', paddingBottom: '8px', marginBottom: '8px', flexShrink: 0 }} />
+        <input aria-label="題名" value={temp.title} onChange={e => setTemp({ ...temp, title: e.target.value })} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', borderBottom: '1px dashed #a67b5b', color: '#3a1c15', fontSize: '1.5rem', fontFamily: 'serif', outline: 'none', width: '100%', paddingBottom: '8px', marginBottom: '8px', flexShrink: 0 }} />
         <div style={{ fontSize: '0.85rem', color: '#a67b5b', marginBottom: '8px', flexShrink: 0 }}>{formatDate(parseEntryDate(entry.entry_date))}{entry.authorName ? `　by ${entry.authorName}` : ''}</div>
-        <textarea value={temp.content} onChange={e => setTemp({ ...temp, content: e.target.value })} onPointerDown={e => e.stopPropagation()} className="custom-scroll" style={{ ...antiqueScrollbarStyle, background: 'rgba(255,255,255,0.2)', border: '1px dashed rgba(166,123,91,0.5)', color: '#2c1e16', fontSize: '1.05rem', fontFamily: 'serif', lineHeight: '2', outline: 'none', width: '100%', flexGrow: 1, resize: 'none', padding: '8px', boxSizing: 'border-box' }} />
+        <textarea aria-label="本文" value={temp.content} onChange={e => setTemp({ ...temp, content: e.target.value })} onPointerDown={e => e.stopPropagation()} className="custom-scroll" style={{ ...antiqueScrollbarStyle, background: 'rgba(255,255,255,0.2)', border: '1px dashed rgba(166,123,91,0.5)', color: '#2c1e16', fontSize: '1.05rem', fontFamily: 'serif', lineHeight: '2', outline: 'none', width: '100%', flexGrow: 1, resize: 'none', padding: '8px', boxSizing: 'border-box' }} />
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px', flexShrink: 0 }}>
           <button onClick={(e) => { e.stopPropagation(); setIsEditing(false); }} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', color: '#a67b5b', fontSize: '0.85rem', cursor: 'pointer' }}>破棄</button>
           <button onClick={handleSave} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.85rem', padding: '4px 12px', cursor: 'pointer' }}>保存</button>

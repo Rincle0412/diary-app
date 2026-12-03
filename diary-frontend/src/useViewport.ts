@@ -7,6 +7,10 @@ const PORTRAIT_HANDHELD_QUERY = '(orientation: portrait) and (max-width: 900px) 
 // これより背の低い画面（スマホの横画面など）は、余白や部品を詰めて表示する
 const COMPACT_MAX_HEIGHT = 500;
 
+// タッチ操作の端末で、背の低い画面のとき（画面キーボードで入力欄が隠れてしまう状況）
+export const isCompactTouchScreen = () =>
+  window.innerHeight < COMPACT_MAX_HEIGHT && window.matchMedia('(pointer: coarse)').matches;
+
 export type Viewport = {
   width: number;
   height: number;
