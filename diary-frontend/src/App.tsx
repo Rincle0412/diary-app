@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useMemo, useState, useRef } from 'react';
 import HTMLFlipBook from 'react-pageflip';
 import { auth, db } from './firebase';
 import { useBookTouchFlip, type FlipDirection } from './useBookTouchFlip';
+import { canLockLandscape, enterLandscapeFullscreen, useViewport } from './useViewport';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -209,7 +210,8 @@ const shelfSmallBtnStyle: React.CSSProperties = {
   fontFamily: 'serif', padding: '2px 8px', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all 0.2s',
 };
 
-const BookshelfContent = ({ diaries, shelves, shelfOf, currentUid, onSelect, onCreate, onJoin, onShowPublicList, onLogout, onAddShelf, onRenameShelf, onDeleteShelf, onMoveBook }: {
+const BookshelfContent = ({ compact, diaries, shelves, shelfOf, currentUid, onSelect, onCreate, onJoin, onShowPublicList, onLogout, onAddShelf, onRenameShelf, onDeleteShelf, onMoveBook }: {
+  compact: boolean, // スマホの横画面など、背の低い画面では左右2列に並べる
   diaries: DiaryData[], shelves: Shelf[], shelfOf: Record<string, string>, currentUid: string,
   onSelect: (id: string) => void, onCreate: () => void, onJoin: (code: string) => void, onShowPublicList: () => void, onLogout: () => void,
   onAddShelf: () => void, onRenameShelf: (shelf: Shelf) => void, onDeleteShelf: (shelf: Shelf) => void, onMoveBook: (diaryId: string, shelfId: string) => void,
@@ -237,19 +239,27 @@ const BookshelfContent = ({ diaries, shelves, shelfOf, currentUid, onSelect, onC
     else onSelect(d.id);
   };
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
-      <h1 style={{ color: '#d4af37', fontSize: '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', margin: '10px 0 12px', flexShrink: 0 }}>書斎</h1>
-      <div style={{ display: 'flex', gap: '8px', width: '90%', flexShrink: 0 }}>
+  const rowWidth = compact ? '100%' : '90%';
+
+  const header = (
+    <h1 style={{ color: '#d4af37', fontSize: compact ? '1.5rem' : '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', margin: compact ? '0 0 8px' : '10px 0 12px', flexShrink: 0, textAlign: 'center' }}>書斎</h1>
+  );
+
+  const searchRow = (
+    <>
+      <div style={{ display: 'flex', gap: '8px', width: rowWidth, flexShrink: 0 }}>
         <input value={titleFilter} onChange={e => setTitleFilter(e.target.value)} placeholder="本のタイトルで探す..." style={{ ...shelfSearchInputStyle, width: 'auto', flexGrow: 1, minWidth: 0 }} />
         <button
           onClick={(e) => { e.stopPropagation(); setIsOrganizing(v => !v); setMovingDiary(null); }}
           style={{ ...authBtnSmallStyle, fontSize: '0.85rem', whiteSpace: 'nowrap', backgroundColor: isOrganizing ? 'rgba(212,175,55,0.2)' : 'transparent', borderColor: isOrganizing ? '#d4af37' : 'rgba(166,123,91,0.5)' }}
         >{isOrganizing ? '整理を終える' : '◆ 整理する'}</button>
       </div>
-      {isOrganizing && <div style={{ width: '90%', color: '#d4af37', fontSize: '0.8rem', fontFamily: 'serif', marginTop: '6px', flexShrink: 0 }}>移したい本の背表紙をクリックしてください。本棚の名前の変更・削除もできます。</div>}
+      {isOrganizing && <div style={{ width: rowWidth, color: '#d4af37', fontSize: '0.8rem', fontFamily: 'serif', marginTop: '6px', flexShrink: 0 }}>移したい本の背表紙をクリックしてください。本棚の名前の変更・削除もできます。</div>}
+    </>
+  );
 
-      <div className="custom-scroll" style={{ width: '100%', flexGrow: 1, minHeight: 0, overflowY: 'auto', marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+  const shelfList = (
+      <div className="custom-scroll" style={{ width: '100%', flexGrow: 1, minHeight: 0, overflowY: 'auto', marginTop: compact ? 0 : '10px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
         {shelves.map(shelf => {
           const shelfBooks = diaries.filter(d => shelfIdOf(d.id) === shelf.id);
           const visibleBooks = keyword ? shelfBooks.filter(d => d.title.toLowerCase().includes(keyword)) : shelfBooks;
@@ -306,14 +316,41 @@ const BookshelfContent = ({ diaries, shelves, shelfOf, currentUid, onSelect, onC
         })}
         <button onClick={(e) => { e.stopPropagation(); onAddShelf(); }} style={{ ...authBtnSmallStyle, alignSelf: 'center', width: '90%', flexShrink: 0, borderStyle: 'dashed', fontSize: '0.9rem', marginBottom: '6px' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 本棚を増やす</button>
       </div>
+  );
 
-      <button onClick={(e) => { e.stopPropagation(); onCreate(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: '14px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 新しい本をつくる</button>
-      <div style={{ display: 'flex', gap: '8px', width: '90%', marginTop: '10px', flexShrink: 0 }}>
-        <input value={joinCode} onChange={e => setJoinCode(e.target.value)} onClick={e => e.stopPropagation()} placeholder="共有コードで参加（共同執筆者）" style={{ flexGrow: 1, background: 'rgba(255,255,255,0.05)', border: '1px dashed rgba(166,123,91,0.5)', color: '#d4af37', fontSize: '0.85rem', fontFamily: 'serif', outline: 'none', padding: '6px 10px', boxSizing: 'border-box' }} />
+  const actions = (
+    <>
+      <button onClick={(e) => { e.stopPropagation(); onCreate(); }} style={{ ...authBtnSmallStyle, width: rowWidth, marginTop: '14px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 新しい本をつくる</button>
+      <div style={{ display: 'flex', gap: '8px', width: rowWidth, marginTop: '10px', flexShrink: 0 }}>
+        <input value={joinCode} onChange={e => setJoinCode(e.target.value)} onClick={e => e.stopPropagation()} placeholder="共有コードで参加（共同執筆者）" style={{ flexGrow: 1, minWidth: 0, background: 'rgba(255,255,255,0.05)', border: '1px dashed rgba(166,123,91,0.5)', color: '#d4af37', fontSize: '0.85rem', fontFamily: 'serif', outline: 'none', padding: '6px 10px', boxSizing: 'border-box' }} />
         <button onClick={handleJoinClick} style={{ ...authBtnSmallStyle, whiteSpace: 'nowrap' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>参加</button>
       </div>
-      <button onClick={(e) => { e.stopPropagation(); onShowPublicList(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: '10px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>◆ 公開本一覧へ</button>
+      <button onClick={(e) => { e.stopPropagation(); onShowPublicList(); }} style={{ ...authBtnSmallStyle, width: rowWidth, marginTop: '10px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>◆ 公開本一覧へ</button>
       <button onClick={(e) => { e.stopPropagation(); onLogout(); }} style={{ marginTop: '12px', background: 'transparent', border: 'none', color: '#8b4513', fontSize: '0.85rem', cursor: 'pointer', opacity: 0.7, transition: 'all 0.3s ease', flexShrink: 0 }} onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = '#800000'; }} onMouseOut={e => { e.currentTarget.style.opacity = '0.7'; e.currentTarget.style.color = '#8b4513'; }}>◆ ログアウト</button>
+    </>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: compact ? 'row' : 'column', alignItems: compact ? 'stretch' : 'center', gap: compact ? '20px' : 0, width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
+      {compact ? (
+        <>
+          <div className="custom-scroll" style={{ width: '38%', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', overflowY: 'auto', paddingRight: '4px' }}>
+            {header}
+            {searchRow}
+            {actions}
+          </div>
+          <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            {shelfList}
+          </div>
+        </>
+      ) : (
+        <>
+          {header}
+          {searchRow}
+          {shelfList}
+          {actions}
+        </>
+      )}
 
       {movingDiary && (
         <div onClick={() => setMovingDiary(null)} style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
@@ -340,16 +377,16 @@ const BookshelfContent = ({ diaries, shelves, shelfOf, currentUid, onSelect, onC
   );
 };
 
-const PublicListContent = ({ diaries, onSelect, onBack }: { diaries: DiaryData[], onSelect: (diary: DiaryData) => void, onBack: () => void }) => {
+const PublicListContent = ({ compact, diaries, onSelect, onBack }: { compact: boolean, diaries: DiaryData[], onSelect: (diary: DiaryData) => void, onBack: () => void }) => {
   const [titleFilter, setTitleFilter] = useState('');
   const keyword = titleFilter.trim().toLowerCase();
   const visibleDiaries = keyword ? diaries.filter(d => d.title.toLowerCase().includes(keyword)) : diaries;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', height: '100%', overflow: 'hidden' }}>
-      <h1 style={{ color: '#d4af37', fontSize: '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', marginBottom: '15px', flexShrink: 0 }}>公開本一覧</h1>
+      <h1 style={{ color: '#d4af37', fontSize: compact ? '1.5rem' : '2rem', fontFamily: 'serif', textShadow: '2px 2px 4px rgba(0,0,0,0.8)', margin: compact ? '0 0 8px' : '21px 0 15px', flexShrink: 0 }}>公開本一覧</h1>
       {diaries.length > 0 && (
-        <input value={titleFilter} onChange={e => setTitleFilter(e.target.value)} placeholder="本のタイトルで探す..." style={{ ...shelfSearchInputStyle, marginBottom: '12px' }} />
+        <input value={titleFilter} onChange={e => setTitleFilter(e.target.value)} placeholder="本のタイトルで探す..." style={{ ...shelfSearchInputStyle, marginBottom: compact ? '8px' : '12px' }} />
       )}
       <div className="custom-scroll" style={{ width: '90%', flexGrow: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {diaries.length === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '30px' }}>まだ公開されている本はありません</div>}
@@ -366,7 +403,7 @@ const PublicListContent = ({ diaries, onSelect, onBack }: { diaries: DiaryData[]
           </div>
         ))}
       </div>
-      <button onClick={(e) => { e.stopPropagation(); onBack(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: '18px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>◆ 本棚へ戻る</button>
+      <button onClick={(e) => { e.stopPropagation(); onBack(); }} style={{ ...authBtnSmallStyle, width: '90%', marginTop: compact ? '10px' : '18px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>◆ 本棚へ戻る</button>
     </div>
   );
 };
@@ -749,34 +786,30 @@ function App() {
   const [bookKey, setBookKey] = useState(0);
   const BASE_PAGE_WIDTH = 400;
   const BASE_PAGE_HEIGHT = 550;
-  const [pageSize, setPageSize] = useState({ width: BASE_PAGE_WIDTH, height: BASE_PAGE_HEIGHT });
+  const viewport = useViewport();
+  const compact = viewport.isCompact;
+  // 背の低い画面では矢印を縦に並べて左右の余白を詰め、本を開いたときの拡大もしない（拡大するとはみ出すため）
+  const COMPACT_SIDE_RESERVED = 60;
+  const ZOOM_SCALE = compact ? 1 : 1.35;
+
+  // ウィンドウサイズに応じて、本のページ自体の実寸を決める（CSSでの見た目上の縮小ではなく、
+  // react-pageflipに渡すwidth/heightそのものを変えることで、内部レイアウトとのズレを防ぐ）
+  const pageSize = useMemo(() => {
+    const HORIZONTAL_RESERVED = compact ? COMPACT_SIDE_RESERVED * 2 : 260; // 左右の矢印ボタン用の余白
+    const VERTICAL_RESERVED = compact ? 12 : 40;
+    const MIN_SCALE = 0.4;
+    const scale = Math.max(
+      MIN_SCALE,
+      Math.min(1, (viewport.width - HORIZONTAL_RESERVED) / (BASE_PAGE_WIDTH * 2), (viewport.height - VERTICAL_RESERVED) / BASE_PAGE_HEIGHT)
+    );
+    // 小刻みな再計算・再マウントを避けるため10px単位に丸める
+    return {
+      width: Math.round((BASE_PAGE_WIDTH * scale) / 10) * 10,
+      height: Math.round((BASE_PAGE_HEIGHT * scale) / 10) * 10,
+    };
+  }, [viewport.width, viewport.height, compact]);
   const fontScale = pageSize.width / BASE_PAGE_WIDTH;
   const appContainerRef = useRef<HTMLDivElement>(null);
-
-  // ウィンドウサイズに応じて、本のページ自体の実寸を再計算する（CSSでの見た目上の縮小ではなく、
-  // react-pageflipに渡すwidth/heightそのものを変えることで、内部レイアウトとのズレを防ぐ）
-  useEffect(() => {
-    const HORIZONTAL_RESERVED = 260; // 左右の矢印ボタン用の余白
-    const VERTICAL_RESERVED = 40;
-    const MIN_SCALE = 0.4;
-
-    const updateSize = () => {
-      const availableWidth = window.innerWidth - HORIZONTAL_RESERVED;
-      const availableHeight = window.innerHeight - VERTICAL_RESERVED;
-      const scale = Math.max(
-        MIN_SCALE,
-        Math.min(1, availableWidth / (BASE_PAGE_WIDTH * 2), availableHeight / BASE_PAGE_HEIGHT)
-      );
-      // 小刻みな再計算・再マウントを避けるため10px単位に丸める
-      const width = Math.round((BASE_PAGE_WIDTH * scale) / 10) * 10;
-      const height = Math.round((BASE_PAGE_HEIGHT * scale) / 10) * 10;
-      setPageSize(prev => (prev.width === width && prev.height === height) ? prev : { width, height });
-    };
-
-    updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
-  }, []);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const contentRef = useRef<HTMLTextAreaElement>(null);
@@ -789,6 +822,14 @@ function App() {
   const pendingArriveActionRef = useRef<(() => void) | null>(null);
   const closingToShelfRef = useRef(false);
   const returnToPublicListRef = useRef(false);
+
+  // 全画面表示の切り替えで「全画面」ボタンの表示を更新する
+  const [, setFullscreenTick] = useState(0);
+  useEffect(() => {
+    const onChange = () => setFullscreenTick(t => t + 1);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
 
   useEffect(() => {
     document.body.style.margin = '0';
@@ -1538,7 +1579,7 @@ function App() {
   );
 
   const startPageNum = getBaseIndex(Math.min(currentPage, bookPages.length - 1));
-  if (!authResolved) return <div style={{ backgroundColor: '#000', height: '100vh', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#d4af37' }}>読み込み中...</div>;
+  if (!authResolved) return <div style={{ backgroundColor: '#000', height: `${viewport.height}px`, display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#d4af37' }}>読み込み中...</div>;
 
   if (currentUser && !activeDiaryId) {
     const handleShelfLogout = () => {
@@ -1551,12 +1592,14 @@ function App() {
           .custom-scroll::-webkit-scrollbar-track { background: transparent; }
           .custom-scroll::-webkit-scrollbar-thumb { background: #a67b5b; border-radius: 10px; }
         `}</style>
-        <div style={{ width: '100vw', height: '100vh', backgroundColor: '#1a1a1a', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-          <div style={{ width: '480px', maxWidth: '90vw', height: '620px', maxHeight: '90vh' }}>
+        <div style={{ width: '100vw', height: `${viewport.height}px`, backgroundColor: '#1a1a1a', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+          <div style={compact
+            ? { width: `${viewport.width - 32}px`, maxWidth: '900px', height: `${viewport.height - 24}px` }
+            : { width: '480px', maxWidth: '90vw', height: '620px', maxHeight: `${Math.round(viewport.height * 0.9)}px` }}>
             {showPublicList ? (
-              <PublicListContent diaries={publicDiaries} onSelect={handleSelectPublicDiary} onBack={() => setShowPublicList(false)} />
+              <PublicListContent compact={compact} diaries={publicDiaries} onSelect={handleSelectPublicDiary} onBack={() => setShowPublicList(false)} />
             ) : (
-              <BookshelfContent diaries={myDiaries} shelves={shelves} shelfOf={shelfOf} onAddShelf={handleAddShelf} onRenameShelf={handleRenameShelf} onDeleteShelf={handleDeleteShelf} onMoveBook={handleMoveBook} currentUid={currentUser.uid} onSelect={setActiveDiaryId} onCreate={handleCreateBook} onJoin={handleJoinDiary} onShowPublicList={() => setShowPublicList(true)} onLogout={handleShelfLogout} />
+              <BookshelfContent compact={compact} diaries={myDiaries} shelves={shelves} shelfOf={shelfOf} onAddShelf={handleAddShelf} onRenameShelf={handleRenameShelf} onDeleteShelf={handleDeleteShelf} onMoveBook={handleMoveBook} currentUid={currentUser.uid} onSelect={setActiveDiaryId} onCreate={handleCreateBook} onJoin={handleJoinDiary} onShowPublicList={() => setShowPublicList(true)} onLogout={handleShelfLogout} />
             )}
           </div>
         </div>
@@ -1589,16 +1632,26 @@ function App() {
       `}</style>
       <div
       ref={appContainerRef}
-      style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', width: '100vw', height: '100vh', backgroundColor: '#333', overflow: 'hidden', position: 'relative' }}
+      style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', width: '100vw', height: `${viewport.height}px`, backgroundColor: '#333', overflow: 'hidden', position: 'relative' }}
     >
-      {currentPage > 2 && <button onClick={(e) => jumpToPage(e, 2)} style={{ position: 'absolute', left: '8%', top: '35%', transform: 'translateY(-50%)', background: 'transparent', border: '1px solid #a67b5b', color: '#d4af37', padding: '8px 16px', cursor: 'pointer', fontFamily: 'serif', zIndex: 100 }}>◆ 目次へ戻る</button>}
-      
+      {currentPage > 2 && (compact ? (
+        // 背の低い画面では本と重ならないよう、左上の余白に小さく置く
+        <button onClick={(e) => jumpToPage(e, 2)} style={{ position: 'absolute', left: '6px', top: '8px', width: `${COMPACT_SIDE_RESERVED - 12}px`, background: 'transparent', border: '1px solid #a67b5b', color: '#d4af37', padding: '4px 0', cursor: 'pointer', fontFamily: 'serif', fontSize: '0.75rem', lineHeight: 1.3, zIndex: 100 }}>◆<br />目次</button>
+      ) : (
+        <button onClick={(e) => jumpToPage(e, 2)} style={{ position: 'absolute', left: '8%', top: '35%', transform: 'translateY(-50%)', background: 'transparent', border: '1px solid #a67b5b', color: '#d4af37', padding: '8px 16px', cursor: 'pointer', fontFamily: 'serif', zIndex: 100 }}>◆ 目次へ戻る</button>
+      ))}
+      {compact && canLockLandscape() && !document.fullscreenElement && (
+        <button onClick={enterLandscapeFullscreen} title="全画面・横向きで開く" style={{ position: 'absolute', right: '6px', top: '8px', width: `${COMPACT_SIDE_RESERVED - 12}px`, background: 'transparent', border: '1px solid #a67b5b', color: '#d4af37', padding: '4px 0', cursor: 'pointer', fontFamily: 'serif', fontSize: '0.75rem', lineHeight: 1.3, zIndex: 100 }}>⛶<br />全画面</button>
+      )}
+
       {currentPage > 0 && (
-        <div style={{ position: 'absolute', left: '5%', top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: '15px', zIndex: 100 }}>
+        <div style={compact
+          ? { position: 'absolute', left: 0, width: `${COMPACT_SIDE_RESERVED}px`, top: '50%', transform: 'translateY(-50%)', display: 'flex', flexDirection: 'column-reverse', alignItems: 'center', gap: '2px', zIndex: 100 }
+          : { position: 'absolute', left: '5%', top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: '15px', zIndex: 100 }}>
           <button
             onClick={jumpToPrevSection}
             style={{
-              background: 'transparent', border: 'none', color: '#d4af37', fontSize: '2.5rem',
+              background: 'transparent', border: 'none', color: '#d4af37', fontSize: compact ? '1.4rem' : '2.5rem', padding: compact ? '4px' : undefined,
               transition: 'all 0.4s ease',
               opacity: canJumpPrev ? 0.5 : 0,
               pointerEvents: canJumpPrev ? 'auto' : 'none',
@@ -1609,9 +1662,9 @@ function App() {
           >
             &#10094;&#10094;
           </button>
-          <button 
-            onClick={goPrev} 
-            style={{ background: 'transparent', border: 'none', color: '#d4af37', fontSize: '5rem', cursor: 'pointer', opacity: 0.8, transition: 'all 0.3s ease' }} 
+          <button
+            onClick={goPrev}
+            style={{ background: 'transparent', border: 'none', color: '#d4af37', fontSize: compact ? '2.6rem' : '5rem', padding: compact ? '4px' : undefined, cursor: 'pointer', opacity: 0.8, transition: 'all 0.3s ease' }}
             onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.textShadow = '0 0 15px rgba(212,175,55,1)'; }} 
             onMouseOut={e => { e.currentTarget.style.opacity = '0.8'; e.currentTarget.style.textShadow = 'none'; }}
           >
@@ -1621,19 +1674,21 @@ function App() {
       )}
 
       {currentPage < backCoverIndex && (currentPage !== 0 || (currentUser && activeDiaryId)) && (
-        <div style={{ position: 'absolute', right: '5%', top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: '15px', zIndex: 100 }}>
-          <button 
-            onClick={goNext} 
-            style={{ background: 'transparent', border: 'none', color: '#d4af37', fontSize: '5rem', cursor: 'pointer', opacity: 0.8, transition: 'all 0.3s ease' }} 
+        <div style={compact
+          ? { position: 'absolute', right: 0, width: `${COMPACT_SIDE_RESERVED}px`, top: '50%', transform: 'translateY(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', zIndex: 100 }
+          : { position: 'absolute', right: '5%', top: '50%', transform: 'translateY(-50%)', display: 'flex', alignItems: 'center', gap: '15px', zIndex: 100 }}>
+          <button
+            onClick={goNext}
+            style={{ background: 'transparent', border: 'none', color: '#d4af37', fontSize: compact ? '2.6rem' : '5rem', padding: compact ? '4px' : undefined, cursor: 'pointer', opacity: 0.8, transition: 'all 0.3s ease' }}
             onMouseOver={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.textShadow = '0 0 15px rgba(212,175,55,1)'; }} 
             onMouseOut={e => { e.currentTarget.style.opacity = '0.8'; e.currentTarget.style.textShadow = 'none'; }}
           >
             &#10095;
           </button>
           <button
-            onClick={jumpToNextSection} 
-            style={{ 
-              background: 'transparent', border: 'none', color: '#d4af37', fontSize: '2.5rem', 
+            onClick={jumpToNextSection}
+            style={{
+              background: 'transparent', border: 'none', color: '#d4af37', fontSize: compact ? '1.4rem' : '2.5rem', padding: compact ? '4px' : undefined,
               transition: 'all 0.4s ease', 
               opacity: canJumpNext ? 0.5 : 0, 
               pointerEvents: canJumpNext ? 'auto' : 'none',
@@ -1647,7 +1702,7 @@ function App() {
         </div>
       )}
       
-      <div {...bookTouch.handlers} className="book-touch-area" style={{ position: 'relative', transform: `translateX(${shiftX}) scale(${isZoomed ? 1.35 : 1})`, transition: 'transform 0.8s', width: `${pageSize.width * 2}px`, height: `${pageSize.height}px` }}>
+      <div {...bookTouch.handlers} className="book-touch-area" style={{ position: 'relative', transform: `translateX(${shiftX}) scale(${isZoomed ? ZOOM_SCALE : 1})`, transition: 'transform 0.8s', width: `${pageSize.width * 2}px`, height: `${pageSize.height}px` }}>
         {currentUser && (
           <>
             <div style={{ ...staticLeatherStyle, left: 0, opacity: currentPage > 1 ? 1 : 0, border: '2px solid #0a0402', borderRight: 'none' }} />
