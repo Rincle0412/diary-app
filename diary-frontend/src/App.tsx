@@ -1523,7 +1523,8 @@ function App() {
     </Page>
   );
 
-  if (blankPageIndex !== -1) { bookPages.push(<Page key="blank-page" pageIndex={blankPageIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale}><div style={{ opacity: 0.5, fontStyle: 'italic', textAlign: 'center', marginTop: '50%' }}>（白紙）</div></Page>); }
+  // 見開きをそろえるための埋めページ。文字は置かず、紙だけを表示する
+  if (blankPageIndex !== -1) { bookPages.push(<Page key="blank-page" pageIndex={blankPageIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} />); }
   if (isAuthor) {
     bookPages.push(
       <Page key="settings" pageIndex={settingsPageIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title="設定">
