@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 日記録のアイコン：革の表紙の上に並ぶ背表紙（本棚の画面と同じ配色）。
+       Android の「マスク可能アイコン」として丸や角丸に切り抜かれても欠けないよう、絵柄は中央 60% に収める -->
+  <defs>
+    <radialGradient id="leather" cx="50%" cy="45%" r="70%">
+      <stop offset="0%" stop-color="#3a1c15"/>
+      <stop offset="100%" stop-color="#1a0b07"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#leather)"/>
+  <g stroke="#0a0402" stroke-width="3">
+    <rect x="136" y="170" width="44" height="182" fill="#6b1f1f"/>
+    <rect x="184" y="146" width="56" height="206" fill="#1f3a5f"/>
+    <rect x="244" y="182" width="46" height="170" fill="#1f4d3a"/>
+    <rect x="294" y="158" width="58" height="194" fill="#6b1f1f"/>
+    <rect x="356" y="190" width="40" height="162" fill="#1f3a5f"/>
+  </g>
+  <g fill="#d4af37" opacity="0.85">
+    <rect x="143" y="196" width="30" height="7"/>
+    <rect x="192" y="172" width="40" height="7"/>
+    <rect x="251" y="208" width="32" height="7"/>
+    <rect x="302" y="184" width="42" height="7"/>
+    <rect x="362" y="216" width="28" height="7"/>
+  </g>
+  <rect x="122" y="352" width="288" height="16" fill="#4a2c16"/>
+</svg>

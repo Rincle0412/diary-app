@@ -2,9 +2,23 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <!-- maximum-scale=1: iPhone で入力欄に触れたときにページが自動で拡大されないようにする（本のページは縮小表示のため） -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
     <title>macula</title>
+
+    <!-- ホーム画面に追加したとき、ブラウザのバーなしのアプリとして起動するための設定 -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#2c140d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="日記録" />
+    <!-- iPhone の画面上部（時計など）は黒地にする。アプリを画面の切り欠きの下まで広げないので、切り欠き部分は自動で余白になる -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+
+    <!-- 画面の切り欠きまわりの余白や、読み込み中に見える部分を白くしない -->
+    <style>html, body { background-color: #1a1a1a; }</style>
   </head>
   <body>
     <div id="root"></div>
