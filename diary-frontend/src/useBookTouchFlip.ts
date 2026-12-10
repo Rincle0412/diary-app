@@ -50,6 +50,12 @@ const INTERACTIVE_SELECTOR = 'input, textarea, select, button, a, [contenteditab
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
+const enableFoldShadow = (flip: PageFlipApi) => {
+  const settings = flip.getSettings();
+  settings.drawShadow = true;
+  settings.maxShadowOpacity = FOLD_SHADOW_OPACITY;
+};
+
 export function useBookTouchFlip({ getPageFlip, isBusy, setBusy, getCoverAction, onCoverSwipe }: {
   getPageFlip: () => PageFlipApi | null | undefined;
   isBusy: () => boolean;
@@ -108,8 +114,7 @@ export function useBookTouchFlip({ getPageFlip, isBusy, setBusy, getCoverAction,
 
     const settings = flip.getSettings();
     settings.flippingTime = RELEASE_FLIPPING_TIME;
-    settings.drawShadow = true;
-    settings.maxShadowOpacity = FOLD_SHADOW_OPACITY;
+    enableFoldShadow(flip);
 
     const startCorner = { x: g.edgeX + (direction === 'forward' ? -1 : 1), y: g.cornerBottom ? rect.top + rect.height - 1 : rect.top + 1 };
     if (!flip.getFlipController().start(startCorner)) {
@@ -247,7 +252,12 @@ export function useBookTouchFlip({ getPageFlip, isBusy, setBusy, getCoverAction,
         }
       },
     },
-    // めくり終わって本が静止したときに呼ぶ（矢印ボタンのめくりには影を付けない）
+    // 1ページずつめくるとき（矢印ボタン）にも、指でめくるときと同じ影を付ける
+    enableFoldShadow: () => {
+      const flip = getPageFlip();
+      if (flip) enableFoldShadow(flip);
+    },
+    // めくり終わって本が静止したときに呼ぶ（遠くへ飛ぶときや表紙の開閉には影を付けない）
     onBookSettled: () => {
       const settings = getPageFlip()?.getSettings();
       if (settings) settings.drawShadow = false;

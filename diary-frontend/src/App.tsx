@@ -821,6 +821,7 @@ function App() {
   const maxFlipsRef = useRef(0);
   const pendingArriveActionRef = useRef<(() => void) | null>(null);
   const closingToShelfRef = useRef(false);
+  const singlePageFlipRef = useRef(false); // 矢印で1ページだけめくっている最中（文字を消さずにめくる）
   const returnToPublicListRef = useRef(false);
 
   // 全画面表示の切り替えで「全画面」ボタンの表示を更新する
@@ -1069,9 +1070,10 @@ function App() {
   };
 
   const handleStateChange = (e: any) => {
-    // 指でめくっている間は再描画せず、文字も表示したままにする
+    // 指でめくっている間と、矢印で1ページだけめくっている間は再描画せず、文字も表示したままにする
     if (e.data === 'user_fold') return;
-    if (e.data === 'read') bookTouch.onBookSettled();
+    if (singlePageFlipRef.current && e.data !== 'read') return;
+    if (e.data === 'read') { singlePageFlipRef.current = false; bookTouch.onBookSettled(); }
     setBookState(e.data);
     if (bookRef.current) {
       const actualCurrent = bookRef.current.pageFlip().getCurrentPageIndex();
@@ -1209,24 +1211,26 @@ function App() {
     if (isAnimating.current || appContainerRef.current?.classList.contains('is-pre-flipping')) return;
     if (currentPage === 0) { handleOpenFromFront(e); }
     else if (currentPage === insideBackIndex - 1) { handleCloseToBack(e); }
-    else {
-      changeFlipSpeed(500);
-      appContainerRef.current?.classList.add('is-pre-flipping');
-      isAnimating.current = true;
-      setTimeout(() => { bookRef.current?.pageFlip().flipNext(); }, 350);
-    }
+    else turnSinglePage('next');
+  };
+
+  // 隣の見開きへ1ページめくる。指でめくるときと同じく、文字を見せたまま影を付けてめくる
+  // （フェードアウトは、途中のページを何枚も高速にめくる「遠くへ飛ぶ」ときと表紙の開閉だけに使う）
+  const turnSinglePage = (direction: 'next' | 'prev') => {
+    const pageFlip = bookRef.current?.pageFlip();
+    if (!pageFlip) return;
+    changeFlipSpeed(700);
+    bookTouch.enableFoldShadow();
+    singlePageFlipRef.current = true;
+    isAnimating.current = true;
+    if (direction === 'next') pageFlip.flipNext('bottom'); else pageFlip.flipPrev('bottom');
   };
 
   const goPrev = (e: React.MouseEvent) => {
     if (isAnimating.current || appContainerRef.current?.classList.contains('is-pre-flipping')) return;
     if (currentPage === 1) { handleCloseToFront(e); }
     else if (currentPage === backCoverIndex) { handleOpenFromBack(e); }
-    else {
-      changeFlipSpeed(500);
-      appContainerRef.current?.classList.add('is-pre-flipping');
-      isAnimating.current = true;
-      setTimeout(() => { bookRef.current?.pageFlip().flipPrev(); }, 350);
-    }
+    else turnSinglePage('prev');
   };
 
 
