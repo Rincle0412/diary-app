@@ -53,6 +53,9 @@ type Impression = {
   authorName: string;
 };
 
+type AuthorProfile = { name: string; bio: string; createdAt: string };
+const LOADING_PROFILE: AuthorProfile = { name: '詠唱中...', bio: '...', createdAt: '...' };
+
 type AppUser = {
   uid: string;
   email: string;
@@ -517,17 +520,19 @@ const CoverContent = ({ currentUser, activeDiaryId, diaryTitle, onAuthSuccess, o
 };
 
 
-const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: any, userId: string | undefined, onUpdate: (newData: any) => void }) => {
+// 著者ページの左側（名前と自己紹介）。書き換えられるのは自分のプロフィールだけ
+// （他人のプロフィールはデータベースのルール上保存できないため、ボタン自体を出さない）
+const ProfileContent = ({ initialProfile, userId, canEdit }: { initialProfile: AuthorProfile, userId: string | undefined, canEdit: boolean }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [tempData, setTempData] = useState({ name: initialProfile.name, bio: initialProfile.bio || '' });
 
   const handleSave = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!userId) return;
+    if (!userId || !canEdit) return;
     if (!tempData.name.trim()) { alert("ユーザー名は必須です。"); return; }
     try {
+      // 表示はプロフィールの購読で自動的に更新される
       await updateDoc(doc(db, 'users', userId), { username: tempData.name, bio: tempData.bio });
-      onUpdate({ ...initialProfile, name: tempData.name, bio: tempData.bio });
       setIsEditing(false);
     } catch (err) { console.error(err); alert('保存に失敗しました。'); }
   };
@@ -548,7 +553,7 @@ const ProfileContent = ({ initialProfile, userId, onUpdate }: { initialProfile: 
               <button onClick={(e) => { e.stopPropagation(); setIsEditing(false); }} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', color: '#a67b5b', fontSize: '0.8rem', cursor: 'pointer', padding: 0 }}>破棄</button>
               <button onClick={handleSave} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.8rem', padding: '2px 8px', cursor: 'pointer' }}>保存</button>
             </div>
-          ) : (
+          ) : canEdit && (
             <button onClick={(e) => { e.stopPropagation(); setTempData({ name: initialProfile.name, bio: initialProfile.bio || '' }); setIsEditing(true); }} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: 'none', color: '#a67b5b', fontSize: '0.8rem', cursor: 'pointer', padding: 0 }}>◆ 書き換える</button>
           )}
         </div>
@@ -770,9 +775,8 @@ function App() {
   const [activeDiaryId, setActiveDiaryId] = useState<string | null>(null);
   const diaryData = myDiaries.find(d => d.id === activeDiaryId) ?? openedPublicDiary;
   const [userProfile, setUserProfile] = useState<{ name: string, bio: string, createdAt: string }>({ name: "詠唱中...", bio: "...", createdAt: "..." });
-  const [memberProfiles, setMemberProfiles] = useState<Record<string, string>>({});
-  const [selectedAuthorUid, setSelectedAuthorUid] = useState<string | null>(null);
-  const [viewedAuthorProfile, setViewedAuthorProfile] = useState<{ name: string, bio: string, createdAt: string }>({ name: "詠唱中...", bio: "...", createdAt: "..." });
+  // 開いている日記帳の著者（共同執筆者）全員のプロフィール。uid → プロフィール
+  const [authorProfiles, setAuthorProfiles] = useState<Record<string, AuthorProfile>>({});
   const [authResolved, setAuthResolved] = useState(false);
   // 自分の本棚の一覧と、どの本をどの本棚に置いているか（ユーザーごとの設定として users/{uid} に保存する）
   const [shelves, setShelves] = useState<Shelf[]>([DEFAULT_SHELF]);
@@ -916,38 +920,28 @@ function App() {
     return unsubscribe;
   }, [currentUser?.uid]);
 
-  // 日記帳の共同執筆者一覧（著者一覧ページ用）の名前を取得する
+  // 日記帳の著者（共同執筆者）全員のプロフィールをリアルタイムに購読する。
+  // 著者ごとに見開きがあるので、めくった先の著者もすぐ表示でき、プロフィールの書き換えも即座に反映される
+  const memberIdsKey = diaryData?.memberIds.join(',') ?? '';
   useEffect(() => {
-    if (!diaryData) { setMemberProfiles({}); return; }
-    let cancelled = false;
-    (async () => {
-      const results = await Promise.all(diaryData.memberIds.map(async uid => {
-        try {
-          const snap = await getDoc(doc(db, 'users', uid));
-          return [uid, snap.exists() ? (snap.data().username as string) : '（不明な著者）'] as const;
-        } catch (err) {
-          console.error(`著者情報の取得に失敗しました (uid: ${uid})`, err);
-          return [uid, '（読み込みに失敗）'] as const;
-        }
-      }));
-      if (!cancelled) setMemberProfiles(Object.fromEntries(results));
-    })();
-    return () => { cancelled = true; };
-  }, [diaryData?.memberIds.join(',')]);
-
-  // 著者一覧で選択された著者のプロフィールをリアルタイムに購読する（未選択時は自分自身）
-  useEffect(() => {
-    const uid = selectedAuthorUid || currentUser?.uid;
-    if (!uid) return;
-    const unsubscribe = onSnapshot(doc(db, 'users', uid), snap => {
-      if (snap.exists()) {
+    if (!memberIdsKey) return;
+    const unsubscribes = memberIdsKey.split(',').map(uid => onSnapshot(
+      doc(db, 'users', uid),
+      snap => {
         const data = snap.data();
-        const createdAt: Timestamp | undefined = data.createdAt;
-        setViewedAuthorProfile({ name: data.username, bio: data.bio || '', createdAt: createdAt ? formatDate(createdAt.toDate()) : '' });
-      }
-    });
-    return unsubscribe;
-  }, [selectedAuthorUid, currentUser?.uid]);
+        const createdAt: Timestamp | undefined = data?.createdAt;
+        const profile: AuthorProfile = data
+          ? { name: data.username, bio: data.bio || '', createdAt: createdAt ? formatDate(createdAt.toDate()) : '' }
+          : { name: '（不明な著者）', bio: '', createdAt: '' };
+        setAuthorProfiles(prev => ({ ...prev, [uid]: profile }));
+      },
+      err => {
+        console.error(`著者情報の取得に失敗しました (uid: ${uid})`, err);
+        setAuthorProfiles(prev => ({ ...prev, [uid]: { name: '（読み込みに失敗）', bio: '', createdAt: '' } }));
+      },
+    ));
+    return () => unsubscribes.forEach(unsubscribe => unsubscribe());
+  }, [memberIdsKey]);
 
   // 開く日記帳が切り替わったら、必ず表紙（閉じた状態）から表示し直す
   // （別の日記帳の途中のページ番号が残っていると、ページ数の少ない新しい日記帳などで表示が崩れるため）
@@ -955,7 +949,6 @@ function App() {
     setCurrentPage(0);
     setIsZoomed(false);
     setIsJumping(false);
-    setSelectedAuthorUid(null);
     isAnimating.current = false;
     targetPageRef.current = null;
     appContainerRef.current?.classList.remove('is-pre-flipping');
@@ -986,14 +979,16 @@ function App() {
 
   const authorListLeftIndex = 3;
   const authorListRightIndex = 4;
-  const myPageLeftIndex = 5;
-  const myPageRightIndex = 6;
+  // 著者一覧の後に、著者1人につき1見開き（左：名前と自己紹介、右：作成日と執筆した頁数）を置く
+  const authorIds = diaryData?.memberIds ?? [];
+  const authorSpreadCount = Math.max(1, authorIds.length); // 読み込み前でも見開きを1つ確保してページ番号を安定させる
+  const authorPageLeftIndex = (i: number) => 5 + i * 2;
 
   const ENTRIES_PER_TOC_PAGE = 7;
   let diaryTocPagesCount = Math.max(2, Math.ceil(entries.length / ENTRIES_PER_TOC_PAGE));
   if (diaryTocPagesCount % 2 !== 0) diaryTocPagesCount++;
 
-  const diaryTocStartIndex = 7;
+  const diaryTocStartIndex = authorPageLeftIndex(authorSpreadCount);
   const diaryStartIndex = diaryTocStartIndex + diaryTocPagesCount;
   const createPageIndex = isAuthor ? diaryStartIndex + entries.length : -1;
   const impressionsPageIndex = (isAuthor ? createPageIndex + 1 : diaryStartIndex + entries.length);
@@ -1462,21 +1457,19 @@ function App() {
     </Page>
   );
 
-  const memberEntries = Object.entries(memberProfiles);
-
   bookPages.push(
     <Page key="author-list-left" pageIndex={authorListLeftIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title="著者一覧">
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginTop: '20px' }}>
-        {memberEntries.map(([uid, name]) => (
+        {authorIds.map((uid, i) => (
           <div
             key={uid}
-            onClick={(e) => { setSelectedAuthorUid(uid); jumpToPage(e, myPageLeftIndex); }}
+            onClick={(e) => jumpToPage(e, authorPageLeftIndex(i))}
             className="toc-link" style={tocItemStyle}
           >
-            ◆ {name}{uid === diaryData?.ownerId ? '（所有者）' : ''}
+            ◆ {(authorProfiles[uid] ?? LOADING_PROFILE).name}{uid === diaryData?.ownerId ? '（所有者）' : ''}
           </div>
         ))}
-        {memberEntries.length === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '30px' }}>著者情報を読み込み中...</div>}
+        {authorIds.length === 0 && <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', marginTop: '30px' }}>著者情報を読み込み中...</div>}
       </div>
     </Page>
   );
@@ -1486,40 +1479,44 @@ function App() {
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: '50px' }}>
         <div style={{ textAlign: 'center', width: '100%' }}>
           <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px', margin: '0 40px' }}>共同執筆者数</div>
-          <div style={{ fontSize: '4rem', color: '#d4af37', fontFamily: 'serif', textShadow: '1px 1px 3px rgba(0,0,0,0.1)', marginTop: '10px' }}>{memberEntries.length} <span style={{ fontSize: '1.5rem', color: '#3a1c15' }}>人</span></div>
+          <div style={{ fontSize: '4rem', color: '#d4af37', fontFamily: 'serif', textShadow: '1px 1px 3px rgba(0,0,0,0.1)', marginTop: '10px' }}>{authorIds.length} <span style={{ fontSize: '1.5rem', color: '#3a1c15' }}>人</span></div>
         </div>
         <div style={{ color: '#a67b5b', fontStyle: 'italic', textAlign: 'center', fontSize: '0.9rem' }}>名前をクリックすると、そのページが開く。</div>
       </div>
     </Page>
   );
 
-  bookPages.push(
-    <Page key="my-page-left" pageIndex={myPageLeftIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title="著者">
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '10px', height: '100%' }}>
-        <div style={{ width: '100px', height: '100px', borderRadius: '50%', border: '3px double #a67b5b', display: 'flex', justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(166, 123, 91, 0.1)', marginBottom: '20px', boxShadow: '0 0 15px rgba(166,123,91,0.2)', flexShrink: 0, overflow: 'hidden' }}>
-          <span style={{ fontSize: '3rem', opacity: 0.8 }}>👤</span>
+  for (let i = 0; i < authorSpreadCount; i++) {
+    const uid = authorIds[i] as string | undefined; // 著者一覧の読み込み前は undefined
+    const profile = (uid && authorProfiles[uid]) || LOADING_PROFILE;
+    const writtenPages = uid ? entries.filter(entry => entry.authorId === uid).length : 0;
+    bookPages.push(
+      <Page key={`author-left-${uid ?? i}`} pageIndex={authorPageLeftIndex(i)} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title="著者">
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginTop: '10px', height: '100%' }}>
+          <div style={{ width: '100px', height: '100px', borderRadius: '50%', border: '3px double #a67b5b', display: 'flex', justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(166, 123, 91, 0.1)', marginBottom: '20px', boxShadow: '0 0 15px rgba(166,123,91,0.2)', flexShrink: 0, overflow: 'hidden' }}>
+            <span style={{ fontSize: '3rem', opacity: 0.8 }}>👤</span>
+          </div>
+          <div style={{ width: '100%', padding: '0 10px', display: 'flex', flexDirection: 'column', flexGrow: 1, overflow: 'hidden' }}>
+            {/* key を著者ごとに分け、書き換え途中の内容が別の著者のページに混ざらないようにする */}
+            <ProfileContent key={uid ?? 'loading'} initialProfile={profile} userId={uid} canEdit={!!uid && uid === currentUser?.uid} />
+          </div>
         </div>
-        <div style={{ width: '100%', padding: '0 10px', display: 'flex', flexDirection: 'column', flexGrow: 1, overflow: 'hidden' }}>
-          <ProfileContent initialProfile={viewedAuthorProfile} userId={selectedAuthorUid || currentUser?.uid} onUpdate={(newData) => setViewedAuthorProfile(newData)} />
+      </Page>,
+      <Page key={`author-right-${uid ?? i}`} pageIndex={authorPageLeftIndex(i) + 1} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: '50px' }}>
+          {authorIds.length > 1 && <div style={{ color: '#a67b5b', fontSize: '0.85rem', fontFamily: 'serif' }}>{i + 1} / {authorIds.length} 人目</div>}
+          <div style={{ textAlign: 'center', width: '100%' }}>
+            <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px', margin: '0 40px' }}>アカウント作成日</div>
+            <div style={{ fontSize: '1.2rem', color: '#3a1c15', marginTop: '10px' }}>{profile.createdAt}</div>
+          </div>
+          <div style={{ textAlign: 'center', width: '100%' }}>
+            <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px', margin: '0 40px' }}>この本で執筆した頁</div>
+            <div style={{ fontSize: '4rem', color: '#d4af37', fontFamily: 'serif', textShadow: '1px 1px 3px rgba(0,0,0,0.1)', marginTop: '10px' }}>{writtenPages} <span style={{ fontSize: '1.5rem', color: '#3a1c15' }}>頁</span></div>
+          </div>
         </div>
-      </div>
-    </Page>
-  );
-
-  bookPages.push(
-    <Page key="my-page-right" pageIndex={myPageRightIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale}>
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: '50px' }}>
-        <div style={{ textAlign: 'center', width: '100%' }}>
-          <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px', margin: '0 40px' }}>アカウント作成日</div>
-          <div style={{ fontSize: '1.2rem', color: '#3a1c15', marginTop: '10px' }}>{viewedAuthorProfile.createdAt}</div>
-        </div>
-        <div style={{ textAlign: 'center', width: '100%' }}>
-          <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px', margin: '0 40px' }}>総ページ数</div>
-          <div style={{ fontSize: '4rem', color: '#d4af37', fontFamily: 'serif', textShadow: '1px 1px 3px rgba(0,0,0,0.1)', marginTop: '10px' }}>{entries.length} <span style={{ fontSize: '1.5rem', color: '#3a1c15' }}>頁</span></div>
-        </div>
-      </div>
-    </Page>
-  );
+      </Page>
+    );
+  }
 
   // 目次のページ数は（絞り込みに関係なく）全記録数から決める。絞り込み中は一致した記録を
   // 先頭の目次ページから詰めて表示し、余ったページは空欄になる。こうすると入力のたびに
@@ -1716,7 +1713,8 @@ function App() {
 
         <EntryFilterProvider key={activeDiaryId ?? 'no-diary'}>
         <HTMLFlipBook
-          key={`${bookKey}-${pageSize.width}-${pageSize.height}`}
+          // 記録の数・著者の人数・画面の大きさが変わってページ構成が変わったら、本を作り直す
+          key={`${bookKey}-${authorSpreadCount}-${pageSize.width}-${pageSize.height}`}
           className=""
           style={{ zIndex: 1, position: 'relative' }}
           startPage={startPageNum}
