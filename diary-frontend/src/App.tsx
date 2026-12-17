@@ -3,6 +3,7 @@ import HTMLFlipBook from 'react-pageflip';
 import { auth, db } from './firebase';
 import { useBookTouchFlip, type FlipDirection } from './useBookTouchFlip';
 import { canLockLandscape, enterLandscapeFullscreen, useViewport } from './useViewport';
+import { addInviteDeletion, ensureInviteCode, formatInviteCode, InviteError, joinWithInviteCode, privateInviteRef, rotateInviteCode } from './invites';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -12,7 +13,6 @@ import {
 } from 'firebase/auth';
 import {
   addDoc,
-  arrayUnion,
   collection,
   doc,
   getDoc,
@@ -325,7 +325,7 @@ const BookshelfContent = ({ compact, diaries, shelves, shelfOf, currentUid, onSe
     <>
       <button onClick={(e) => { e.stopPropagation(); onCreate(); }} style={{ ...authBtnSmallStyle, width: rowWidth, marginTop: '14px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>＋ 新しい本をつくる</button>
       <div style={{ display: 'flex', gap: '8px', width: rowWidth, marginTop: '10px', flexShrink: 0 }}>
-        <input value={joinCode} onChange={e => setJoinCode(e.target.value)} onClick={e => e.stopPropagation()} placeholder="共有コードで参加（共同執筆者）" style={{ flexGrow: 1, minWidth: 0, background: 'rgba(255,255,255,0.05)', border: '1px dashed rgba(166,123,91,0.5)', color: '#d4af37', fontSize: '0.85rem', fontFamily: 'serif', outline: 'none', padding: '6px 10px', boxSizing: 'border-box' }} />
+        <input value={joinCode} onChange={e => setJoinCode(e.target.value)} onClick={e => e.stopPropagation()} placeholder="招待コードで参加（共同執筆者）" style={{ flexGrow: 1, minWidth: 0, background: 'rgba(255,255,255,0.05)', border: '1px dashed rgba(166,123,91,0.5)', color: '#d4af37', fontSize: '0.85rem', fontFamily: 'serif', outline: 'none', padding: '6px 10px', boxSizing: 'border-box' }} />
         <button onClick={handleJoinClick} style={{ ...authBtnSmallStyle, whiteSpace: 'nowrap' }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>参加</button>
       </div>
       <button onClick={(e) => { e.stopPropagation(); onShowPublicList(); }} style={{ ...authBtnSmallStyle, width: rowWidth, marginTop: '10px', flexShrink: 0 }} onMouseOver={e => e.currentTarget.style.backgroundColor = 'rgba(166,123,91,0.2)'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>◆ 公開本一覧へ</button>
@@ -571,29 +571,55 @@ const ProfileContent = ({ initialProfile, userId, canEdit }: { initialProfile: A
 };
 
 
-const SettingsContent = ({ diaryData, isAuthor, isOwner, onReturnToShelf, onTogglePublic, onDeleteBook }: { diaryData: DiaryData | null, isAuthor: boolean, isOwner: boolean, onReturnToShelf: (e: React.MouseEvent) => void, onTogglePublic: () => void, onDeleteBook: () => void }) => {
+const SettingsContent = ({ diaryData, currentUid, isAuthor, isOwner, onReturnToShelf, onTogglePublic, onDeleteBook }: { diaryData: DiaryData | null, currentUid: string | undefined, isAuthor: boolean, isOwner: boolean, onReturnToShelf: (e: React.MouseEvent) => void, onTogglePublic: () => void, onDeleteBook: () => void }) => {
   const [copied, setCopied] = useState(false);
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState(false);
+  const diaryId = diaryData?.id;
+
+  // 招待コードは著者だけが読める場所にある。まだ発行していなければ、ここで発行する
+  useEffect(() => {
+    if (!isAuthor || !diaryId || !currentUid) return;
+    return onSnapshot(privateInviteRef(diaryId), snap => {
+      if (snap.exists()) { setInviteCode(snap.data().code as string); setInviteError(false); return; }
+      ensureInviteCode(diaryId, currentUid).catch(err => { console.error(err); setInviteError(true); });
+    }, err => { console.error(err); setInviteError(true); });
+  }, [isAuthor, diaryId, currentUid]);
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!diaryData) return;
+    if (!inviteCode) return;
     try {
-      await navigator.clipboard.writeText(diaryData.id);
+      await navigator.clipboard.writeText(formatInviteCode(inviteCode));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch { /* クリップボードが使えない環境では何もしない */ }
+  };
+
+  const handleRotate = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!diaryId || !currentUid) return;
+    if (!window.confirm('招待コードを作り直しますか？今のコードは使えなくなります（すでに参加している著者はそのままです）。')) return;
+    try { await rotateInviteCode(diaryId, currentUid); }
+    catch (err) { console.error(err); alert('招待コードの作り直しに失敗しました。'); }
   };
 
   return (
     <div className="custom-scroll" style={{ ...antiqueScrollbarStyle, display: 'flex', flexDirection: 'column', gap: '30px', marginTop: '10px', flexGrow: 1, paddingRight: '6px', paddingBottom: '10px' }}>
       {isAuthor && (
         <div>
-          <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px' }}>共有コード（共同執筆者として招待する）</div>
+          <div style={{ fontSize: '0.85rem', color: '#a67b5b', borderBottom: '1px solid rgba(166,123,91,0.3)', paddingBottom: '3px', marginBottom: '10px' }}>招待コード（共同執筆者として招待する）</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <code style={{ flexGrow: 1, fontSize: '0.9rem', color: '#3a1c15', background: 'rgba(166,123,91,0.1)', padding: '6px 10px', wordBreak: 'break-all' }}>{diaryData?.id}</code>
-            <button onClick={handleCopy} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.8rem', padding: '5px 10px', cursor: 'pointer', whiteSpace: 'nowrap' }}>{copied ? 'コピー済' : 'コピー'}</button>
+            <code style={{ flexGrow: 1, fontSize: '0.9rem', color: '#3a1c15', background: 'rgba(166,123,91,0.1)', padding: '6px 10px', wordBreak: 'break-all', letterSpacing: '1px' }}>
+              {inviteCode ? formatInviteCode(inviteCode) : inviteError ? '（読み込みに失敗）' : '発行中...'}
+            </code>
+            <button onClick={handleCopy} disabled={!inviteCode} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.8rem', padding: '5px 10px', cursor: 'pointer', whiteSpace: 'nowrap' }}>{copied ? 'コピー済' : 'コピー'}</button>
           </div>
-          <div style={{ fontSize: '0.8rem', color: '#a67b5b', marginTop: '8px' }}>共同執筆者は本棚の「参加する」欄にこのコードを貼り付けると、記録の作成・編集ができる状態でこの日記帳に参加できます。（現在 {diaryData?.memberIds.length ?? 0} 人が参加中）</div>
+          <div style={{ fontSize: '0.8rem', color: '#a67b5b', marginTop: '8px' }}>共同執筆者は本棚の「招待コードで参加」欄にこのコードを入力すると、記録の作成・編集ができる状態でこの日記帳に参加できます。（現在 {diaryData?.memberIds.length ?? 0} 人が参加中）</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px' }}>
+            <span style={{ fontSize: '0.8rem', color: '#a67b5b', flexGrow: 1 }}>コードを知っている人は誰でも参加できます。意図しない人に知られたときは作り直してください。</span>
+            <button onClick={handleRotate} disabled={!inviteCode} onPointerDown={e => e.stopPropagation()} style={{ background: 'transparent', border: '1px solid #a67b5b', color: '#3a1c15', fontSize: '0.8rem', padding: '5px 10px', cursor: 'pointer', whiteSpace: 'nowrap' }}>コードを作り直す</button>
+          </div>
         </div>
       )}
       {isOwner && (
@@ -1295,14 +1321,15 @@ function App() {
   };
 
   const handleJoinDiary = async (code: string) => {
-    if (!currentUser) return;
-    const targetDiaryId = code.trim();
-    if (!targetDiaryId) return;
+    if (!currentUser || !code.trim()) return;
     try {
-      await updateDoc(doc(db, 'diaries', targetDiaryId), { memberIds: arrayUnion(currentUser.uid) });
-      setActiveDiaryId(targetDiaryId);
+      const joinedDiaryId = await joinWithInviteCode(code, currentUser.uid);
+      setActiveDiaryId(joinedDiaryId);
       alert('日記帳に参加しました。');
-    } catch (err) { console.error(err); alert('参加に失敗しました。共有コードを確認してください。'); }
+    } catch (err) {
+      console.error(err);
+      alert(err instanceof InviteError ? err.message : '参加に失敗しました。招待コードを確認してください。');
+    }
   };
 
   const handleTogglePublic = async () => {
@@ -1323,6 +1350,7 @@ function App() {
       const batch = writeBatch(db);
       entriesSnap.forEach(d => batch.delete(d.ref));
       impressionsSnap.forEach(d => batch.delete(d.ref));
+      await addInviteDeletion(batch, diaryData.id);
       batch.delete(doc(db, 'diaries', diaryData.id));
       if (shelfOf[diaryData.id]) {
         batch.update(doc(db, 'users', currentUser.uid), { [`shelfOf.${diaryData.id}`]: deleteField() });
@@ -1570,7 +1598,7 @@ function App() {
   if (isAuthor) {
     bookPages.push(
       <Page key="settings" pageIndex={settingsPageIndex} currentPage={currentPage} isFlipping={isFlipping} fontScale={fontScale} title="設定">
-        <SettingsContent diaryData={diaryData} isAuthor={isAuthor} isOwner={isOwner} onReturnToShelf={handleReturnToShelf} onTogglePublic={handleTogglePublic} onDeleteBook={handleDeleteBook} />
+        <SettingsContent key={diaryData?.id} diaryData={diaryData} currentUid={currentUser?.uid} isAuthor={isAuthor} isOwner={isOwner} onReturnToShelf={handleReturnToShelf} onTogglePublic={handleTogglePublic} onDeleteBook={handleDeleteBook} />
       </Page>
     );
   }

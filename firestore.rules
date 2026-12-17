@@ -23,16 +23,44 @@ service cloud.firestore {
       return isSignedIn() && (isMember(diaryId) || isPublicDiary(diaryId));
     }
 
+    // 招待コードが、指定した日記帳のものとして今も有効か
+    function isValidInvite(code, diaryId) {
+      return exists(/databases/$(database)/documents/invites/$(code)) &&
+        get(/databases/$(database)/documents/invites/$(code)).data.diaryId == diaryId;
+    }
+
     // ユーザープロフィール：ログイン済みなら誰でも閲覧可能（著者一覧・著者ページの表示に使用）、書き込みは本人のみ
     match /users/{userId} {
       allow read: if isSignedIn();
       allow write: if isSignedIn() && request.auth.uid == userId;
     }
 
+    // 招待コード：日記帳のIDとは別の、推測できないコード（ドキュメントIDがコードそのもの）。
+    // コードを知っている人だけが1件ずつ読める（一覧の取得は不可）。発行・削除はその日記帳の著者だけ。
+    match /invites/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() && code.size() >= 16 &&
+        request.resource.data.createdBy == request.auth.uid &&
+        isMember(request.resource.data.diaryId);
+      allow delete: if isSignedIn() && isMember(resource.data.diaryId);
+      allow update: if false;
+    }
+
+    // 参加の申請：正しい招待コードを持っていることの証明。
+    // 日記帳への参加（memberIds に自分を追加）は、この申請と同時に書き込んだときだけ許可する。
+    // ドキュメントIDは「日記帳ID_ユーザーID」。招待コードを含むので、本人以外は読めない。
+    match /joinRequests/{requestId} {
+      allow create, update: if isSignedIn() &&
+        request.resource.data.uid == request.auth.uid &&
+        requestId == request.resource.data.diaryId + '_' + request.auth.uid &&
+        isValidInvite(request.resource.data.code, request.resource.data.diaryId);
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow delete: if false;
+    }
+
     // 日記帳：著者（memberIds）が読み書き可能。isPublic が true の日記帳は、
     // ログイン済みの誰でも読み取り（閲覧・みんなの感想への投稿）が可能。
-    // 「参加する」操作（自分のuidをmemberIdsに1件だけ追加）は、
-    // まだ著者でないログイン済みユーザーにも許可する（共有コード＝日記帳IDを知っていれば参加できる）。
     match /diaries/{diaryId} {
       allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid &&
         request.resource.data.memberIds == [request.auth.uid];
@@ -43,28 +71,49 @@ service cloud.firestore {
       );
 
       allow update: if isSignedIn() && (
-        // 既存の著者による更新（公開設定の切り替えも含む）
-        request.auth.uid in resource.data.memberIds ||
-        // 新規参加：自分のuidだけをmemberIdsに追加する更新
+        // 所有者：公開設定などを変更できる。所有者を別の人に付け替えることはできない
         (
+          resource.data.ownerId == request.auth.uid &&
+          request.resource.data.ownerId == resource.data.ownerId
+        ) ||
+        // 新規参加：正しい招待コードで参加の申請を同時に書き込んだ人が、自分だけを memberIds に追加する。
+        // memberIds 以外の項目は変更できない
+        (
+          !(request.auth.uid in resource.data.memberIds) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds']) &&
           request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1 &&
           request.resource.data.memberIds.hasAll(resource.data.memberIds) &&
-          request.auth.uid in request.resource.data.memberIds
+          request.auth.uid in request.resource.data.memberIds &&
+          existsAfter(/databases/$(database)/documents/joinRequests/$(diaryId + '_' + request.auth.uid)) &&
+          isValidInvite(
+            getAfter(/databases/$(database)/documents/joinRequests/$(diaryId + '_' + request.auth.uid)).data.code,
+            diaryId
+          )
         )
       );
 
       allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
 
+      // 日記帳の非公開情報（今の招待コード）：著者だけが読み書きできる。公開本の読者には見えない
+      match /private/{docId} {
+        allow read, write: if isMember(diaryId);
+      }
+
       // 日記の記録：著者は読み書き可能。公開されている日記帳は誰でも読み取りのみ可能。
+      // 書き手（authorId）は本人に限り、書き換えても変更できない
       match /entries/{entryId} {
         allow read: if isParticipant(diaryId);
-        allow create, update, delete: if isMember(diaryId);
+        allow create: if isMember(diaryId) && request.resource.data.authorId == request.auth.uid;
+        allow update: if isMember(diaryId) && request.resource.data.authorId == resource.data.authorId;
+        allow delete: if isMember(diaryId);
       }
 
       // みんなの感想：著者、または公開されている日記帳ならログイン済みの誰でも投稿・閲覧可能。
-      // 削除は著者のみ（日記帳ごと削除する際のクリーンアップや、不適切な投稿の整理に使う）。編集はなし。
+      // 書き手（authorId）は本人に限る。削除は著者のみ（日記帳ごと削除する際のクリーンアップや、
+      // 不適切な投稿の整理に使う）。編集はなし。
       match /impressions/{impressionId} {
-        allow read, create: if isParticipant(diaryId);
+        allow read: if isParticipant(diaryId);
+        allow create: if isParticipant(diaryId) && request.resource.data.authorId == request.auth.uid;
         allow delete: if isMember(diaryId);
         allow update: if false;
       }
